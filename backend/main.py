@@ -22,7 +22,7 @@ def row_to_dict(row: Any) -> dict[str, Any]:
 
 
 def create_app(database_path: Path | str | None = None) -> FastAPI:
-    app = FastAPI(title="Project Athena", version="0.1.0")
+    app = FastAPI(title="Athena", version="0.1.0")
     database = Database(database_path)
     scanner = LibraryScanner(database)
     app.state.database = database
@@ -44,8 +44,8 @@ def create_app(database_path: Path | str | None = None) -> FastAPI:
     def download_android_apk() -> FileResponse:
         releases_dir = Path(__file__).resolve().parent.parent / "releases"
         # Serve the latest version available in releases directory
-        apk_files = sorted(releases_dir.glob("project-athena-v*-debug.apk"))
-        zip_files = sorted(releases_dir.glob("project-athena-v*-debug.zip"))
+        apk_files = sorted(releases_dir.glob("*athena-v*-debug.apk"))
+        zip_files = sorted(releases_dir.glob("*athena-v*-debug.zip"))
         
         target_path = zip_files[-1] if zip_files else (apk_files[-1] if apk_files else None)
         if not target_path or not target_path.exists():
@@ -61,7 +61,7 @@ def create_app(database_path: Path | str | None = None) -> FastAPI:
     @app.get("/api/downloads/android/apk")
     def download_android_apk_direct() -> FileResponse:
         releases_dir = Path(__file__).resolve().parent.parent / "releases"
-        apk_files = sorted(releases_dir.glob("project-athena-v*-debug.apk"))
+        apk_files = sorted(releases_dir.glob("*athena-v*-debug.apk"))
         if not apk_files or not apk_files[-1].exists():
             raise HTTPException(status_code=404, detail="Android APK is unavailable")
 

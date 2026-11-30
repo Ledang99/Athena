@@ -1,6 +1,6 @@
-# Project Athena
+# Athena
 
-Project Athena is a private, local catalog for large PDF and EPUB collections. It
+Athena is a private, local catalog for large PDF and EPUB collections. It
 scans ebook folders in place, lets you search by title or author, and reports
 exact or possible duplicate files.
 
@@ -70,8 +70,9 @@ No file operation is performed from either report.
 The native app in [`android/`](android/) is the phone-first reading inbox:
 
 Download the current test build:
-[`project-athena-v0.9.0-debug.zip`](releases/project-athena-v0.9.0-debug.zip)
+[`athena-v0.10.0-debug.zip`](releases/athena-v0.10.0-debug.zip)
 
+- **Renamed to Athena**: clean, refined identity across launcher and reading shelf
 - **Table of Contents & Text Extraction (Phase B)**: extract embedded bookmarks, chapter outlines, and chapter texts from PDF and EPUB ebooks directly inside the Dossier, with one-tap excerpt saving to notes
 - **Book Dossier**: tap any book to open its dedicated study page
 - **Edit details**: full metadata, tag, status, and category editing right from the Dossier and Shelf
@@ -90,7 +91,7 @@ Download the current test build:
 - Detect exact copies and likely matches with folder locations
 - Choose a preferred ebook viewer from Settings
 - Open ebooks in Moon+ Reader or your preferred viewer
-- Save selected Moon+ passages through **Share → Project Athena**
+- Save selected Moon+ passages through **Share → Athena**
 
 The catalog and captured passages stay in the app's private SQLite database.
 Folder access is read-only, and Athena never deletes or moves an ebook.

@@ -231,7 +231,7 @@ function App() {
             A
           </span>
           <span>
-            <span className="block text-base font-semibold tracking-tight">Project Athena</span>
+            <span className="block text-base font-semibold tracking-tight">Athena</span>
             <span className="block text-xs text-emerald-100/60">Private ebook catalog</span>
           </span>
         </button>

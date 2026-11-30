@@ -1,1 +1,1 @@
-"""Project Athena local library service."""
+"""Athena local library service."""

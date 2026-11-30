@@ -644,7 +644,7 @@ private fun NotesScreen(
                         )
                         Text(
                             if (notes.isEmpty()) {
-                                "In Moon+, select text and choose Share → Project Athena."
+                                "In Moon+, select text and choose Share → Athena."
                             } else {
                                 "Try another collection filter."
                             },
