@@ -5,8 +5,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -109,6 +111,7 @@ fun BookDossierScreen(
     onSelectTocItem: (BookTocItem) -> Unit = {},
     onDismissChapterText: () -> Unit = {},
 ) {
+    val isEink = LocalThemeMode.current == ThemeMode.EINK
     var newNoteText by remember { mutableStateOf("") }
     var fullScreenImage by remember { mutableStateOf<BookSummaryImage?>(null) }
     var pendingImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -169,6 +172,7 @@ fun BookDossierScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                     ),
+                    border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -383,6 +387,7 @@ fun BookDossierScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surface,
                         ),
+                        border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(note.text, style = MaterialTheme.typography.bodyMedium)
@@ -462,8 +467,9 @@ fun BookDossierScreen(
                             .fillMaxWidth()
                             .clickable { onSelectTocItem(tocItem) },
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isEink) 1f else 0.5f),
                         ),
+                        border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
                     ) {
                         Row(
                             modifier = Modifier

@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         handleSharedText(intent)
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            AthenaTheme(darkTheme = state.darkMode) {
+            AthenaTheme(themeMode = state.themeMode) {
                 AthenaApp(
                     viewModel = viewModel,
                     onOpenBook = ::openBook,

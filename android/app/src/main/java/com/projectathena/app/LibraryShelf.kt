@@ -1,8 +1,10 @@
 package com.projectathena.app
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -331,9 +333,16 @@ private fun LibraryTopLiner(
     onSetViewMode: (LibraryViewMode) -> Unit,
     onToggleTheme: () -> Unit,
 ) {
+    val themeMode = LocalThemeMode.current
+    val isEink = themeMode == ThemeMode.EINK
+    val topColor = if (isEink) Color.White else Color(0xFF121212)
+    val contentColor = if (isEink) Color.Black else Color.White
+    val subColor = if (isEink) Color(0xFF222222) else Color.White.copy(alpha = 0.65f)
+
     Surface(
-        color = Color(0xFF121212),
-        shadowElevation = 2.dp,
+        color = topColor,
+        shadowElevation = if (isEink) 0.dp else 2.dp,
+        border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
     ) {
         Row(
             modifier = Modifier
@@ -343,7 +352,7 @@ private fun LibraryTopLiner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box {
-                LinerIconButton(label = "≡", onClick = { onMenuOpenChange(true) })
+                LinerIconButton(label = "≡", contentColor = contentColor, onClick = { onMenuOpenChange(true) })
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
                     DropdownMenuItem(
                         text = { Text("Add folder") },
@@ -380,7 +389,7 @@ private fun LibraryTopLiner(
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
                             sectionTitle,
-                            color = Color.White,
+                            color = contentColor,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
                             maxLines = 1,
@@ -388,11 +397,11 @@ private fun LibraryTopLiner(
                         )
                         Text(
                             "$bookCount",
-                            color = Color.White.copy(alpha = 0.65f),
+                            color = subColor,
                             fontSize = 11.sp,
                         )
                     }
-                    Text(" ▾", color = Color.White.copy(alpha = 0.8f))
+                    Text(" ▾", color = if (isEink) Color.Black else Color.White.copy(alpha = 0.8f))
                 }
                 DropdownMenu(
                     expanded = sectionMenuOpen,
@@ -438,11 +447,11 @@ private fun LibraryTopLiner(
                 }
             }
 
-            LinerIconButton(label = "⌕", onClick = onSearch)
-            LinerIconButton(label = "▤", onClick = onFilter)
+            LinerIconButton(label = "⌕", contentColor = contentColor, onClick = onSearch)
+            LinerIconButton(label = "▤", contentColor = contentColor, onClick = onFilter)
 
             Box {
-                LinerIconButton(label = "⋮", onClick = { onOverflowOpenChange(true) })
+                LinerIconButton(label = "⋮", contentColor = contentColor, onClick = { onOverflowOpenChange(true) })
                 DropdownMenu(
                     expanded = overflowOpen,
                     onDismissRequest = { onOverflowOpenChange(false) },
@@ -479,7 +488,7 @@ private fun LibraryTopLiner(
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Toggle day / dark") },
+                        text = { Text("Theme: ${themeMode.icon} ${themeMode.label}") },
                         onClick = {
                             onToggleTheme()
                             onOverflowOpenChange(false)
@@ -492,7 +501,7 @@ private fun LibraryTopLiner(
 }
 
 @Composable
-private fun LinerIconButton(label: String, onClick: () -> Unit) {
+private fun LinerIconButton(label: String, contentColor: Color = Color.White, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(44.dp)
@@ -502,7 +511,7 @@ private fun LinerIconButton(label: String, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            color = Color.White,
+            color = contentColor,
             fontSize = 20.sp,
             fontWeight = FontWeight.Medium,
         )
@@ -518,6 +527,7 @@ private fun BookTile(
     onEdit: () -> Unit,
     onUpdateReadingStatus: (Book, ReadingStatus) -> Unit,
 ) {
+    val isEink = LocalThemeMode.current == ThemeMode.EINK
     var menuOpen by remember { mutableStateOf(false) }
     Column {
         Box(
@@ -525,6 +535,7 @@ private fun BookTile(
                 .fillMaxWidth()
                 .aspectRatio(0.68f)
                 .clip(RoundedCornerShape(4.dp))
+                .then(if (isEink) Modifier.border(1.5.dp, Color.Black, RoundedCornerShape(4.dp)) else Modifier)
                 .clickable { onOpenDossier(book) },
         ) {
             ShelfCover(book = book, modifier = Modifier.fillMaxSize())
@@ -602,9 +613,11 @@ private fun BookDetailRow(
     onEdit: () -> Unit,
     onUpdateReadingStatus: (Book, ReadingStatus) -> Unit,
 ) {
+    val isEink = LocalThemeMode.current == ThemeMode.EINK
     var menuOpen by remember { mutableStateOf(false) }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
         onClick = { onOpenDossier(book) },
     ) {
         Row(
@@ -724,6 +737,7 @@ private fun BookOverflowMenu(
 
 @Composable
 private fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
+    val isEink = LocalThemeMode.current == ThemeMode.EINK
     val cover by produceState<ImageBitmap?>(initialValue = null, key1 = book.coverPath) {
         value = withContext(Dispatchers.IO) {
             book.coverPath
@@ -742,12 +756,14 @@ private fun ShelfCover(book: Book, modifier: Modifier = Modifier) {
         )
     } else {
         Box(
-            modifier = modifier.background(MaterialTheme.colorScheme.primary),
+            modifier = modifier
+                .background(if (isEink) Color.White else MaterialTheme.colorScheme.primary)
+                .then(if (isEink) Modifier.border(1.5.dp, Color.Black) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 book.title.take(1).uppercase(),
-                color = Color(0xFFD6F06F),
+                color = if (isEink) Color.Black else Color(0xFFD6F06F),
                 fontWeight = FontWeight.Bold,
                 fontSize = 28.sp,
             )

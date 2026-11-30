@@ -56,6 +56,7 @@ data class AthenaUiState(
     val extractingChapterText: Boolean = false,
     val categories: List<BookCategory> = emptyList(),
     val darkMode: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.DAY,
     val preferredViewerPackage: String? = null,
     val availableViewers: List<ViewerApp> = emptyList(),
     val message: String? = null,
@@ -68,6 +69,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = EbookRepository(application)
     private val preferences = application.getSharedPreferences(PREFERENCES, 0)
     private val operationActive = AtomicBoolean(false)
+    private val initialThemeMode = ThemeMode.fromStorage(
+        preferences.getString(THEME_MODE, null),
+        preferences.getBoolean(DARK_MODE, false),
+    )
     private val _uiState = MutableStateFlow(
         AthenaUiState(
             libraryFolders = loadFolders(),
@@ -76,7 +81,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 LibraryViewMode.TILES
             },
-            darkMode = preferences.getBoolean(DARK_MODE, false),
+            darkMode = initialThemeMode == ThemeMode.DARK,
+            themeMode = initialThemeMode,
             preferredViewerPackage = preferences.getString(PREFERRED_VIEWER, null),
             availableViewers = application.packageManager.installedEbookViewers(),
         ),
@@ -356,10 +362,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(message = null) }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        preferences.edit {
+            putString(THEME_MODE, mode.name)
+            putBoolean(DARK_MODE, mode == ThemeMode.DARK)
+        }
+        _uiState.update {
+            it.copy(
+                themeMode = mode,
+                darkMode = mode == ThemeMode.DARK,
+            )
+        }
+    }
+
     fun toggleTheme() {
-        val darkMode = !_uiState.value.darkMode
-        preferences.edit { putBoolean(DARK_MODE, darkMode) }
-        _uiState.update { it.copy(darkMode = darkMode) }
+        setThemeMode(_uiState.value.themeMode.next())
     }
 
     private fun scanFolders(uris: List<String>, messagePrefix: String = "") {
@@ -513,6 +530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val LIBRARY_FOLDERS = "library_folders"
         private const val VIEW_MODE = "library_view_mode"
         private const val DARK_MODE = "dark_mode"
+        private const val THEME_MODE = "theme_mode"
         private const val PREFERRED_VIEWER = "preferred_viewer_package"
     }
 }

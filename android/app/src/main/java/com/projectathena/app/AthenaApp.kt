@@ -5,8 +5,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -162,14 +166,27 @@ fun AthenaApp(
                     },
                     actions = {
                         TextButton(onClick = viewModel::toggleTheme) {
-                            Text(if (state.darkMode) "Day" else "Dark")
+                            Text("${state.themeMode.icon} ${state.themeMode.label}")
                         }
                     },
                 )
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            val isEink = state.themeMode == ThemeMode.EINK
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = if (isEink) {
+                    Modifier.drawBehind {
+                        drawLine(
+                            color = Color.Black,
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, 0f),
+                            strokeWidth = 2.dp.toPx(),
+                        )
+                    }
+                } else Modifier,
+            ) {
                 Screen.entries.forEach { item ->
                     val badgeCount = when (item) {
                         Screen.LIBRARY -> state.catalogStats.total
@@ -184,22 +201,38 @@ fun AthenaApp(
                             Box(
                                 modifier = Modifier
                                     .size(28.dp)
-                                    .background(
-                                        if (screen == item) {
-                                            MaterialTheme.colorScheme.primary
+                                    .then(
+                                        if (isEink) {
+                                            if (screen == item) {
+                                                Modifier.background(Color.Black, RoundedCornerShape(7.dp))
+                                            } else {
+                                                Modifier
+                                                    .border(1.5.dp, Color.Black, RoundedCornerShape(7.dp))
+                                                    .background(Color.White, RoundedCornerShape(7.dp))
+                                            }
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceVariant
-                                        },
-                                        RoundedCornerShape(9.dp),
+                                            Modifier.background(
+                                                if (screen == item) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                },
+                                                RoundedCornerShape(9.dp),
+                                            )
+                                        }
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     item.shortLabel,
-                                    color = if (screen == item) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                    color = if (isEink) {
+                                        if (screen == item) Color.White else Color.Black
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        if (screen == item) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
@@ -210,6 +243,7 @@ fun AthenaApp(
                             Text(
                                 if (badgeCount > 0) "${item.label} $badgeCount" else item.label,
                                 maxLines = 1,
+                                fontWeight = if (isEink && screen == item) FontWeight.Bold else FontWeight.Normal,
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
@@ -339,6 +373,7 @@ fun AthenaApp(
                         onPreferredViewer = viewModel::setPreferredViewer,
                         onRefreshViewers = viewModel::refreshViewers,
                         onToggleTheme = viewModel::toggleTheme,
+                        onSetThemeMode = viewModel::setThemeMode,
                         onAddCategory = viewModel::addCategory,
                         onUpdateCategory = viewModel::updateCategory,
                         onDeleteCategory = viewModel::deleteCategory,
@@ -475,6 +510,7 @@ private fun DuplicateGroupCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface,
         ),
+        border = if (LocalThemeMode.current == ThemeMode.EINK) BorderStroke(1.5.dp, Color.Black) else null,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -656,7 +692,9 @@ private fun NotesScreen(
             }
         } else {
             items(visibleNotes, key = { it.id }) { note ->
-                Card {
+                Card(
+                    border = if (LocalThemeMode.current == ThemeMode.EINK) BorderStroke(1.5.dp, Color.Black) else null,
+                ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(note.text, style = MaterialTheme.typography.bodyLarge)
                         val labels = note.collectionLabels(categories)
@@ -759,10 +797,12 @@ private fun SettingsScreen(
     onPreferredViewer: (String?) -> Unit,
     onRefreshViewers: () -> Unit,
     onToggleTheme: () -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit = {},
     onAddCategory: (String) -> Unit = {},
     onUpdateCategory: (String, String) -> Unit = { _, _ -> },
     onDeleteCategory: (String) -> Unit = {},
 ) {
+    val isEink = state.themeMode == ThemeMode.EINK
     var viewerMenuExpanded by remember { mutableStateOf(false) }
     var newCategoryText by remember { mutableStateOf("") }
     var editingCategory by remember { mutableStateOf<BookCategory?>(null) }
@@ -793,7 +833,9 @@ private fun SettingsScreen(
 
         // Manage Categories Section
         item {
-            Card {
+            Card(
+                border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         "Manage categories",
@@ -888,7 +930,9 @@ private fun SettingsScreen(
         }
 
         item {
-            Card {
+            Card(
+                border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         "Preferred ebook viewer",
@@ -963,26 +1007,32 @@ private fun SettingsScreen(
         }
 
         item {
-            Card {
+            Card(
+                border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+            ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        "Appearance",
+                        "Appearance & E-Ink mode",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    Text(
+                        "Choose your reading theme. E-Ink mode enables pure black-and-white high contrast with crisp borders, optimized for e-paper tablets (Onyx Boox, Meebook, Kindle Android).",
+                        modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            if (state.darkMode) "Dark mode is on" else "Day mode is on",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Button(onClick = onToggleTheme) {
-                            Text(if (state.darkMode) "Use day mode" else "Use dark mode")
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = state.themeMode == mode,
+                                onClick = { onSetThemeMode(mode) },
+                                label = { Text("${mode.icon} ${mode.label}") },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
