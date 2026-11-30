@@ -362,6 +362,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(message = null) }
     }
 
+    fun exportBackup(targetUri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.exportBackup(targetUri, preferences)
+            }
+            _uiState.update { it.copy(message = result.message) }
+        }
+    }
+
+    fun restoreBackup(sourceUri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.restoreBackup(sourceUri, preferences)
+            }
+            loadCatalog(message = result.message)
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         preferences.edit {
             putString(THEME_MODE, mode.name)

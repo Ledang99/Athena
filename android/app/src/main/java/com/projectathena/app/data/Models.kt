@@ -1,6 +1,8 @@
 package com.projectathena.app.data
 
 import java.text.Normalizer
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class Book(
     val id: Long = 0,
@@ -164,5 +166,220 @@ fun sortBooks(books: List<Book>, sort: LibrarySort): List<Book> = when (sort) {
     LibrarySort.STATUS -> books.sortedWith(
         compareBy<Book> { it.readingStatus.ordinal }
             .thenBy { it.title.lowercase() },
+    )
+}
+
+data class BookBackupRecord(
+    val uri: String,
+    val sha256: String,
+    val title: String,
+    val author: String?,
+    val tags: List<String> = emptyList(),
+    val tagsManual: Boolean = false,
+    val collections: List<String> = emptyList(),
+    val collectionsManual: Boolean = false,
+    val readingStatus: String = "unread",
+    val addedAt: Long = 0L,
+    val lastOpenedAt: Long? = null,
+)
+
+data class NoteBackupRecord(
+    val text: String,
+    val bookSha256: String? = null,
+    val bookTitle: String? = null,
+    val sourcePackage: String? = null,
+    val collections: List<String> = emptyList(),
+    val createdAt: Long = 0L,
+)
+
+data class SummaryImageBackupRecord(
+    val bookSha256: String? = null,
+    val bookTitle: String? = null,
+    val relativePath: String,
+    val caption: String? = null,
+    val createdAt: Long = 0L,
+)
+
+data class AthenaBackupPayload(
+    val version: Int = 1,
+    val createdAt: Long = System.currentTimeMillis(),
+    val appVersion: String = "0.11.0",
+    val categories: List<BookCategory> = emptyList(),
+    val libraryFolders: List<String> = emptyList(),
+    val preferredViewerPackage: String? = null,
+    val themeMode: String = "DAY",
+    val viewMode: String = "TILES",
+    val books: List<BookBackupRecord> = emptyList(),
+    val notes: List<NoteBackupRecord> = emptyList(),
+    val summaryImages: List<SummaryImageBackupRecord> = emptyList(),
+)
+
+data class BackupOperationResult(
+    val success: Boolean,
+    val message: String,
+    val notesCount: Int = 0,
+    val imagesCount: Int = 0,
+    val categoriesCount: Int = 0,
+    val booksCount: Int = 0,
+)
+
+fun AthenaBackupPayload.toJson(): JSONObject {
+    val root = JSONObject()
+    root.put("version", version)
+    root.put("createdAt", createdAt)
+    root.put("appVersion", appVersion)
+    root.put("preferredViewerPackage", preferredViewerPackage ?: JSONObject.NULL)
+    root.put("themeMode", themeMode)
+    root.put("viewMode", viewMode)
+
+    val catsArr = JSONArray()
+    categories.forEach { cat ->
+        val c = JSONObject()
+        c.put("id", cat.id)
+        c.put("label", cat.label)
+        catsArr.put(c)
+    }
+    root.put("categories", catsArr)
+
+    val foldersArr = JSONArray()
+    libraryFolders.forEach { foldersArr.put(it) }
+    root.put("libraryFolders", foldersArr)
+
+    val booksArr = JSONArray()
+    books.forEach { b ->
+        val item = JSONObject()
+        item.put("uri", b.uri)
+        item.put("sha256", b.sha256)
+        item.put("title", b.title)
+        item.put("author", b.author ?: JSONObject.NULL)
+        item.put("tags", JSONArray(b.tags))
+        item.put("tagsManual", b.tagsManual)
+        item.put("collections", JSONArray(b.collections))
+        item.put("collectionsManual", b.collectionsManual)
+        item.put("readingStatus", b.readingStatus)
+        item.put("addedAt", b.addedAt)
+        item.put("lastOpenedAt", b.lastOpenedAt ?: JSONObject.NULL)
+        booksArr.put(item)
+    }
+    root.put("books", booksArr)
+
+    val notesArr = JSONArray()
+    notes.forEach { n ->
+        val item = JSONObject()
+        item.put("text", n.text)
+        item.put("bookSha256", n.bookSha256 ?: JSONObject.NULL)
+        item.put("bookTitle", n.bookTitle ?: JSONObject.NULL)
+        item.put("sourcePackage", n.sourcePackage ?: JSONObject.NULL)
+        item.put("collections", JSONArray(n.collections))
+        item.put("createdAt", n.createdAt)
+        notesArr.put(item)
+    }
+    root.put("notes", notesArr)
+
+    val imgsArr = JSONArray()
+    summaryImages.forEach { img ->
+        val item = JSONObject()
+        item.put("bookSha256", img.bookSha256 ?: JSONObject.NULL)
+        item.put("bookTitle", img.bookTitle ?: JSONObject.NULL)
+        item.put("relativePath", img.relativePath)
+        item.put("caption", img.caption ?: JSONObject.NULL)
+        item.put("createdAt", img.createdAt)
+        imgsArr.put(item)
+    }
+    root.put("summaryImages", imgsArr)
+
+    return root
+}
+
+fun parseBackupPayload(jsonStr: String): AthenaBackupPayload {
+    val root = JSONObject(jsonStr)
+    val catsList = mutableListOf<BookCategory>()
+    root.optJSONArray("categories")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val c = arr.getJSONObject(i)
+            catsList += BookCategory(c.getString("id"), c.getString("label"))
+        }
+    }
+
+    val foldersList = mutableListOf<String>()
+    root.optJSONArray("libraryFolders")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            foldersList += arr.getString(i)
+        }
+    }
+
+    val booksList = mutableListOf<BookBackupRecord>()
+    root.optJSONArray("books")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            val tags = mutableListOf<String>()
+            item.optJSONArray("tags")?.let { tArr ->
+                for (j in 0 until tArr.length()) tags += tArr.getString(j)
+            }
+            val collections = mutableListOf<String>()
+            item.optJSONArray("collections")?.let { cArr ->
+                for (j in 0 until cArr.length()) collections += cArr.getString(j)
+            }
+            booksList += BookBackupRecord(
+                uri = item.getString("uri"),
+                sha256 = item.getString("sha256"),
+                title = item.getString("title"),
+                author = if (item.isNull("author")) null else item.optString("author"),
+                tags = tags,
+                tagsManual = item.optBoolean("tagsManual", false),
+                collections = collections,
+                collectionsManual = item.optBoolean("collectionsManual", false),
+                readingStatus = item.optString("readingStatus", "unread"),
+                addedAt = item.optLong("addedAt", 0L),
+                lastOpenedAt = if (item.isNull("lastOpenedAt")) null else item.optLong("lastOpenedAt"),
+            )
+        }
+    }
+
+    val notesList = mutableListOf<NoteBackupRecord>()
+    root.optJSONArray("notes")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            val collections = mutableListOf<String>()
+            item.optJSONArray("collections")?.let { cArr ->
+                for (j in 0 until cArr.length()) collections += cArr.getString(j)
+            }
+            notesList += NoteBackupRecord(
+                text = item.getString("text"),
+                bookSha256 = if (item.isNull("bookSha256")) null else item.optString("bookSha256"),
+                bookTitle = if (item.isNull("bookTitle")) null else item.optString("bookTitle"),
+                sourcePackage = if (item.isNull("sourcePackage")) null else item.optString("sourcePackage"),
+                collections = collections,
+                createdAt = item.optLong("createdAt", 0L),
+            )
+        }
+    }
+
+    val imgsList = mutableListOf<SummaryImageBackupRecord>()
+    root.optJSONArray("summaryImages")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            imgsList += SummaryImageBackupRecord(
+                bookSha256 = if (item.isNull("bookSha256")) null else item.optString("bookSha256"),
+                bookTitle = if (item.isNull("bookTitle")) null else item.optString("bookTitle"),
+                relativePath = item.getString("relativePath"),
+                caption = if (item.isNull("caption")) null else item.optString("caption"),
+                createdAt = item.optLong("createdAt", 0L),
+            )
+        }
+    }
+
+    return AthenaBackupPayload(
+        version = root.optInt("version", 1),
+        createdAt = root.optLong("createdAt", System.currentTimeMillis()),
+        appVersion = root.optString("appVersion", "0.11.0"),
+        categories = catsList,
+        libraryFolders = foldersList,
+        preferredViewerPackage = if (root.isNull("preferredViewerPackage")) null else root.optString("preferredViewerPackage"),
+        themeMode = root.optString("themeMode", "DAY"),
+        viewMode = root.optString("viewMode", "TILES"),
+        books = booksList,
+        notes = notesList,
+        summaryImages = imgsList,
     )
 }

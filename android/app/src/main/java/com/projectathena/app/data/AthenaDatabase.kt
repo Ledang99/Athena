@@ -226,6 +226,56 @@ class AthenaDatabase(context: Context) :
         if (cursor.moveToFirst()) cursor.toBook() else null
     }
 
+    fun bookById(id: Long): Book? = readableDatabase.query(
+        "books",
+        null,
+        "id = ?",
+        arrayOf(id.toString()),
+        null,
+        null,
+        null,
+        "1",
+    ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.toBook() else null
+    }
+
+    fun bookBySha256(sha256: String): Book? = readableDatabase.query(
+        "books",
+        null,
+        "sha256 = ?",
+        arrayOf(sha256),
+        null,
+        null,
+        null,
+        "1",
+    ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.toBook() else null
+    }
+
+    fun allBookImages(): List<BookSummaryImage> = readableDatabase.query(
+        "book_images",
+        null,
+        null,
+        null,
+        null,
+        null,
+        "created_at DESC",
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                add(
+                    BookSummaryImage(
+                        id = cursor.long("id"),
+                        bookId = cursor.long("book_id"),
+                        imagePath = cursor.string("image_path"),
+                        caption = cursor.nullableString("caption"),
+                        createdAt = cursor.long("created_at"),
+                    ),
+                )
+            }
+        }
+    }
+
     fun updateMetadata(bookId: Long, title: String, author: String?) {
         val values = ContentValues().apply {
             put("title", title.trim())
@@ -516,6 +566,22 @@ class AthenaDatabase(context: Context) :
             SQLiteDatabase.CONFLICT_IGNORE,
         )
         return if (inserted != -1L) BookCategory(id, cleanLabel) else null
+    }
+
+    fun insertCategory(id: String, label: String): Boolean {
+        val cleanLabel = label.trim()
+        if (cleanLabel.isBlank() || id.isBlank()) return false
+        val values = ContentValues().apply {
+            put("id", id)
+            put("label", cleanLabel)
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertWithOnConflict(
+            "categories",
+            null,
+            values,
+            SQLiteDatabase.CONFLICT_REPLACE,
+        ) != -1L
     }
 
     fun updateCategory(id: String, newLabel: String): Boolean {

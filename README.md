@@ -70,8 +70,10 @@ No file operation is performed from either report.
 The native app in [`android/`](android/) is the phone-first reading inbox:
 
 Download the current test build:
-[`athena-v0.10.0-debug.zip`](releases/athena-v0.10.0-debug.zip)
+[`athena-v0.11.0-debug.zip`](releases/athena-v0.11.0-debug.zip)
 
+- **Backup & Restore**: export a complete `.zip` archive containing all notes, mind-map image attachments, custom categories, reading statuses, and folder links to save or restore after reinstalling
+- **E-Ink / High-Contrast Mode**: pure black-and-white mode with zero dithering and crisp borders for e-paper readers (Boox, Meebook)
 - **Renamed to Athena**: clean, refined identity across launcher and reading shelf
 - **Table of Contents & Text Extraction (Phase B)**: extract embedded bookmarks, chapter outlines, and chapter texts from PDF and EPUB ebooks directly inside the Dossier, with one-tap excerpt saving to notes
 - **Book Dossier**: tap any book to open its dedicated study page

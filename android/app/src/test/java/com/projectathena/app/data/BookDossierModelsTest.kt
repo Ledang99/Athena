@@ -100,4 +100,71 @@ class BookDossierModelsTest {
         assertEquals("Pages 15–24 of 280", chapterText.sourceRef)
         assert(chapterText.text.contains("intersect"))
     }
+
+    @Test
+    fun backupPayloadSerializationAndDeserialization() {
+        val payload = AthenaBackupPayload(
+            version = 1,
+            appVersion = "0.11.0",
+            categories = listOf(
+                BookCategory("psychology", "Psychology & Behavioral Science"),
+                BookCategory("habits", "Habits"),
+            ),
+            libraryFolders = listOf("content://tree/primary:Books"),
+            preferredViewerPackage = "com.flyersoft.moonreaderp",
+            themeMode = "EINK",
+            viewMode = "DETAILS",
+            books = listOf(
+                BookBackupRecord(
+                    uri = "content://books/1",
+                    sha256 = "abc123sha",
+                    title = "Atomic Habits",
+                    author = "James Clear",
+                    tags = listOf("Productivity", "Habits"),
+                    tagsManual = true,
+                    collections = listOf("habits"),
+                    collectionsManual = true,
+                    readingStatus = "reading",
+                ),
+            ),
+            notes = listOf(
+                NoteBackupRecord(
+                    text = "You do not rise to the level of your goals. You fall to the level of your systems.",
+                    bookSha256 = "abc123sha",
+                    bookTitle = "Atomic Habits",
+                    collections = listOf("habits"),
+                    createdAt = 123456789L,
+                ),
+            ),
+            summaryImages = listOf(
+                SummaryImageBackupRecord(
+                    bookSha256 = "abc123sha",
+                    bookTitle = "Atomic Habits",
+                    relativePath = "summaries/mindmap_1.jpg",
+                    caption = "4 Laws of Behavior Change",
+                    createdAt = 123456789L,
+                ),
+            ),
+        )
+
+        val jsonString = payload.toJson().toString()
+        val parsed = parseBackupPayload(jsonString)
+
+        assertEquals(1, parsed.version)
+        assertEquals("0.11.0", parsed.appVersion)
+        assertEquals("EINK", parsed.themeMode)
+        assertEquals("DETAILS", parsed.viewMode)
+        assertEquals("com.flyersoft.moonreaderp", parsed.preferredViewerPackage)
+        assertEquals(2, parsed.categories.size)
+        assertEquals("Psychology & Behavioral Science", parsed.categories[0].label)
+        assertEquals(1, parsed.libraryFolders.size)
+        assertEquals(1, parsed.books.size)
+        assertEquals("Atomic Habits", parsed.books[0].title)
+        assertEquals("reading", parsed.books[0].readingStatus)
+        assertEquals(1, parsed.notes.size)
+        assertEquals("abc123sha", parsed.notes[0].bookSha256)
+        assertEquals(1, parsed.summaryImages.size)
+        assertEquals("summaries/mindmap_1.jpg", parsed.summaryImages[0].relativePath)
+        assertEquals("4 Laws of Behavior Change", parsed.summaryImages[0].caption)
+    }
 }

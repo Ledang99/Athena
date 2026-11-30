@@ -86,7 +86,9 @@ import com.projectathena.app.data.ScanProgress
 import com.projectathena.app.data.collectionLabels
 import java.io.File
 import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -134,6 +136,22 @@ fun AthenaApp(
             }
         }
         viewModel.importFiles(uris)
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreBackup(uri)
+        }
     }
 
     LaunchedEffect(state.message) {
@@ -377,6 +395,15 @@ fun AthenaApp(
                         onAddCategory = viewModel::addCategory,
                         onUpdateCategory = viewModel::updateCategory,
                         onDeleteCategory = viewModel::deleteCategory,
+                        onExportBackup = {
+                            val timestamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                            backupExportLauncher.launch("athena-backup-$timestamp.zip")
+                        },
+                        onRestoreBackup = {
+                            backupRestoreLauncher.launch(
+                                arrayOf("application/zip", "application/octet-stream", "*/*"),
+                            )
+                        },
                     )
                 }
             }
@@ -801,6 +828,8 @@ private fun SettingsScreen(
     onAddCategory: (String) -> Unit = {},
     onUpdateCategory: (String, String) -> Unit = { _, _ -> },
     onDeleteCategory: (String) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onRestoreBackup: () -> Unit = {},
 ) {
     val isEink = state.themeMode == ThemeMode.EINK
     var viewerMenuExpanded by remember { mutableStateOf(false) }
@@ -1033,6 +1062,45 @@ private fun SettingsScreen(
                                 label = { Text("${mode.icon} ${mode.label}") },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Backup & Restore Section
+        item {
+            Card(
+                border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "Backup & Restore",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Export a full backup (.zip) of your notes, visual mind maps, custom categories, reading statuses, and library folders. Use this before reinstalling or switching devices to never lose your annotations.",
+                        modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onExportBackup,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Export Backup")
+                        }
+                        OutlinedButton(
+                            onClick = onRestoreBackup,
+                            modifier = Modifier.weight(1f),
+                            border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+                        ) {
+                            Text("Restore Backup")
                         }
                     }
                 }

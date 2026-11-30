@@ -17,12 +17,17 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import android.content.SharedPreferences
 import java.io.File
 import java.io.FileOutputStream
 import java.io.StringReader
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 
@@ -137,6 +142,246 @@ class EbookRepository(private val context: Context) {
             EPUB_MIME -> extractEpubChapterText(uri, tocItem)
             else -> null
         }
+    }
+
+    fun exportBackup(targetUri: Uri, preferences: SharedPreferences): BackupOperationResult = runCatching {
+        val books = database.books()
+        val booksMap = books.associateBy { it.id }
+
+        val categories = database.categories()
+        val storedFolders = preferences.getStringSet("library_folders", null)?.toList().orEmpty()
+        val legacyFolder = preferences.getString("library_folder", null)
+        val allFolders = (storedFolders + listOfNotNull(legacyFolder)).distinct()
+
+        val allNotes = database.notes()
+        val noteRecords = allNotes.map { note ->
+            val linkedBook = note.bookId?.let { booksMap[it] }
+            NoteBackupRecord(
+                text = note.text,
+                bookSha256 = linkedBook?.sha256,
+                bookTitle = linkedBook?.title,
+                sourcePackage = note.sourcePackage,
+                collections = note.collections,
+                createdAt = note.createdAt,
+            )
+        }
+
+        val allImages = database.allBookImages()
+        val imageRecords = mutableListOf<SummaryImageBackupRecord>()
+        val filesToZip = mutableListOf<Pair<File, String>>()
+
+        allImages.forEach { img ->
+            val linkedBook = booksMap[img.bookId]
+            val file = File(img.imagePath)
+            if (file.isFile) {
+                val relPath = "summaries/${file.name}"
+                filesToZip += file to relPath
+                imageRecords += SummaryImageBackupRecord(
+                    bookSha256 = linkedBook?.sha256,
+                    bookTitle = linkedBook?.title,
+                    relativePath = relPath,
+                    caption = img.caption,
+                    createdAt = img.createdAt,
+                )
+            }
+        }
+
+        val bookRecords = books.map { book ->
+            BookBackupRecord(
+                uri = book.uri,
+                sha256 = book.sha256,
+                title = book.title,
+                author = book.author,
+                tags = book.tags,
+                tagsManual = book.tagsManual,
+                collections = book.collections,
+                collectionsManual = book.collectionsManual,
+                readingStatus = book.readingStatus.storage,
+                addedAt = book.addedAt,
+                lastOpenedAt = book.lastOpenedAt,
+            )
+        }
+
+        val payload = AthenaBackupPayload(
+            categories = categories,
+            libraryFolders = allFolders,
+            preferredViewerPackage = preferences.getString("preferred_viewer_package", null),
+            themeMode = preferences.getString("theme_mode", "DAY") ?: "DAY",
+            viewMode = preferences.getString("library_view_mode", "TILES") ?: "TILES",
+            books = bookRecords,
+            notes = noteRecords,
+            summaryImages = imageRecords,
+        )
+
+        resolver.openOutputStream(targetUri)?.use { out ->
+            ZipOutputStream(out).use { zipOut ->
+                // Write athena_backup.json
+                zipOut.putNextEntry(ZipEntry("athena_backup.json"))
+                zipOut.write(payload.toJson().toString(2).toByteArray(Charsets.UTF_8))
+                zipOut.closeEntry()
+
+                // Write each summary image file
+                val buffer = ByteArray(8192)
+                filesToZip.forEach { (file, entryName) ->
+                    zipOut.putNextEntry(ZipEntry(entryName))
+                    file.inputStream().use { fileIn ->
+                        var read = fileIn.read(buffer)
+                        while (read != -1) {
+                            zipOut.write(buffer, 0, read)
+                            read = fileIn.read(buffer)
+                        }
+                    }
+                    zipOut.closeEntry()
+                }
+            }
+        } ?: return BackupOperationResult(false, "Could not open destination file for writing.")
+
+        BackupOperationResult(
+            success = true,
+            message = "Backup created: ${noteRecords.size} notes, ${imageRecords.size} mind maps, ${categories.size} categories saved.",
+            notesCount = noteRecords.size,
+            imagesCount = imageRecords.size,
+            categoriesCount = categories.size,
+            booksCount = bookRecords.size,
+        )
+    }.getOrElse { error ->
+        BackupOperationResult(false, "Export failed: ${error.localizedMessage ?: error.message}")
+    }
+
+    fun restoreBackup(sourceUri: Uri, preferences: SharedPreferences): BackupOperationResult = runCatching {
+        var jsonContent: String? = null
+        val summariesDir = File(context.filesDir, "summaries").apply { mkdirs() }
+        var restoredImagesOnDisk = 0
+
+        resolver.openInputStream(sourceUri)?.use { input ->
+            ZipInputStream(input).use { zipIn ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val entry = zipIn.nextEntry ?: break
+                    if (entry.name.endsWith(".json", ignoreCase = true)) {
+                        jsonContent = String(readLimited(zipIn, 10 * 1024 * 1024), Charsets.UTF_8)
+                    } else if (entry.name.startsWith("summaries/") && !entry.isDirectory) {
+                        val fileName = entry.name.substringAfterLast('/')
+                        if (fileName.isNotBlank()) {
+                            val destFile = File(summariesDir, fileName)
+                            FileOutputStream(destFile).use { fileOut ->
+                                var read = zipIn.read(buffer)
+                                while (read != -1) {
+                                    fileOut.write(buffer, 0, read)
+                                    read = zipIn.read(buffer)
+                                }
+                            }
+                            restoredImagesOnDisk++
+                        }
+                    }
+                    zipIn.closeEntry()
+                }
+            }
+        } ?: return BackupOperationResult(false, "Could not open backup archive.")
+
+        if (jsonContent.isNullOrBlank()) {
+            return BackupOperationResult(false, "No valid backup metadata found in archive.")
+        }
+
+        val payload = parseBackupPayload(jsonContent!!)
+
+        // 1. Restore Categories
+        payload.categories.forEach { cat ->
+            database.insertCategory(cat.id, cat.label)
+        }
+
+        // 2. Restore Preferences
+        preferences.edit().apply {
+            if (payload.libraryFolders.isNotEmpty()) {
+                val existing = preferences.getStringSet("library_folders", emptySet()).orEmpty()
+                putStringSet("library_folders", (existing + payload.libraryFolders).toSet())
+            }
+            if (!payload.preferredViewerPackage.isNullOrBlank()) {
+                putString("preferred_viewer_package", payload.preferredViewerPackage)
+            }
+            if (payload.themeMode.isNotBlank()) {
+                putString("theme_mode", payload.themeMode)
+                putBoolean("dark_mode", payload.themeMode.equals("DARK", ignoreCase = true))
+            }
+            if (payload.viewMode.isNotBlank()) {
+                putString("library_view_mode", payload.viewMode)
+            }
+            apply()
+        }
+
+        val currentBooks = database.books()
+        val booksBySha = currentBooks.associateBy { it.sha256 }.toMutableMap()
+        val booksByTitle = currentBooks.associateBy { it.title.lowercase() }.toMutableMap()
+
+        // 3. Restore Book Organizations (tags, collections, reading status)
+        var restoredBookCount = 0
+        payload.books.forEach { bookRecord ->
+            val matchedBook = booksBySha[bookRecord.sha256] ?: booksByTitle[bookRecord.title.lowercase()]
+            if (matchedBook != null) {
+                database.updateOrganization(
+                    bookId = matchedBook.id,
+                    title = matchedBook.title,
+                    author = matchedBook.author,
+                    tags = (matchedBook.tags + bookRecord.tags).distinct(),
+                    collections = (matchedBook.collections + bookRecord.collections).distinct(),
+                    readingStatus = ReadingStatus.fromStorage(bookRecord.readingStatus),
+                )
+                restoredBookCount++
+            }
+        }
+
+        // 4. Restore Notes
+        val existingNotes = database.notes()
+        val existingTexts = existingNotes.map { it.text.trim() }.toSet()
+        var restoredNoteCount = 0
+
+        payload.notes.forEach { noteRecord ->
+            if (noteRecord.text.trim() !in existingTexts) {
+                val linkedBook = noteRecord.bookSha256?.let { booksBySha[it] }
+                    ?: noteRecord.bookTitle?.let { booksByTitle[it.lowercase()] }
+                database.addNote(
+                    text = noteRecord.text,
+                    sourcePackage = noteRecord.sourcePackage,
+                    collections = noteRecord.collections,
+                    bookId = linkedBook?.id,
+                )
+                restoredNoteCount++
+            }
+        }
+
+        // 5. Restore Mind Maps / Summary Images
+        var restoredImageCount = 0
+        payload.summaryImages.forEach { imgRecord ->
+            val fileName = imgRecord.relativePath.substringAfterLast('/')
+            val diskFile = File(summariesDir, fileName)
+            if (diskFile.isFile) {
+                val linkedBook = imgRecord.bookSha256?.let { booksBySha[it] }
+                    ?: imgRecord.bookTitle?.let { booksByTitle[it.lowercase()] }
+                if (linkedBook != null) {
+                    val existingForBook = database.bookImages(linkedBook.id)
+                    val alreadyAdded = existingForBook.any { File(it.imagePath).name == fileName }
+                    if (!alreadyAdded) {
+                        database.addBookImage(
+                            bookId = linkedBook.id,
+                            imagePath = diskFile.absolutePath,
+                            caption = imgRecord.caption,
+                        )
+                        restoredImageCount++
+                    }
+                }
+            }
+        }
+
+        BackupOperationResult(
+            success = true,
+            message = "Restore complete: $restoredNoteCount notes, $restoredImageCount mind maps, ${payload.categories.size} categories restored.",
+            notesCount = restoredNoteCount,
+            imagesCount = restoredImageCount,
+            categoriesCount = payload.categories.size,
+            booksCount = restoredBookCount,
+        )
+    }.getOrElse { error ->
+        BackupOperationResult(false, "Restore failed: ${error.localizedMessage ?: error.message}")
     }
 
     private fun extractPdfToc(uri: Uri): List<BookTocItem> = runCatching {
