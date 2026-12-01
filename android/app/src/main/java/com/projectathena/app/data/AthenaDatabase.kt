@@ -80,6 +80,26 @@ class AthenaDatabase(context: Context) :
                 arrayOf<Any>(col.id, col.label, System.currentTimeMillis()),
             )
         }
+        database.execSQL(
+            """
+            CREATE TABLE book_text_summaries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                book_id INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                chapter_key TEXT NOT NULL,
+                chapter_title TEXT,
+                page_number INTEGER,
+                source_ref TEXT,
+                summary_text TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(book_id, kind, chapter_key)
+            )
+            """.trimIndent(),
+        )
+        database.execSQL(
+            "CREATE INDEX book_text_summaries_book_idx ON book_text_summaries(book_id)",
+        )
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -136,6 +156,28 @@ class AthenaDatabase(context: Context) :
                     arrayOf<Any>(col.id, col.label, System.currentTimeMillis()),
                 )
             }
+        }
+        if (oldVersion < 7) {
+            database.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS book_text_summaries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    book_id INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    chapter_key TEXT NOT NULL,
+                    chapter_title TEXT,
+                    page_number INTEGER,
+                    source_ref TEXT,
+                    summary_text TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    UNIQUE(book_id, kind, chapter_key)
+                )
+                """.trimIndent(),
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS book_text_summaries_book_idx ON book_text_summaries(book_id)",
+            )
         }
     }
 
@@ -430,6 +472,83 @@ class AthenaDatabase(context: Context) :
         }
     }
 
+    fun textSummaries(bookId: Long): List<BookTextSummary> = readableDatabase.query(
+        "book_text_summaries",
+        null,
+        "book_id = ?",
+        arrayOf(bookId.toString()),
+        null,
+        null,
+        "CASE kind WHEN 'overview' THEN 0 ELSE 1 END, updated_at ASC",
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(cursor.toTextSummary())
+        }
+    }
+
+    fun allTextSummaries(): List<BookTextSummary> = readableDatabase.query(
+        "book_text_summaries",
+        null,
+        null,
+        null,
+        null,
+        null,
+        "book_id ASC, updated_at ASC",
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(cursor.toTextSummary())
+        }
+    }
+
+    fun upsertTextSummary(summary: BookTextSummary): Long {
+        val values = ContentValues().apply {
+            put("book_id", summary.bookId)
+            put("kind", summary.kind.storage)
+            put("chapter_key", summary.chapterKey)
+            put("chapter_title", summary.chapterTitle)
+            if (summary.pageNumber == null) putNull("page_number") else put("page_number", summary.pageNumber)
+            put("source_ref", summary.sourceRef)
+            put("summary_text", summary.text.trim())
+            put("origin", summary.origin.storage)
+            put("updated_at", System.currentTimeMillis())
+        }
+        val where = "book_id = ? AND kind = ? AND chapter_key = ?"
+        val args = arrayOf(summary.bookId.toString(), summary.kind.storage, summary.chapterKey)
+        val updated = writableDatabase.update("book_text_summaries", values, where, args)
+        if (updated > 0) {
+            return readableDatabase.query(
+                "book_text_summaries",
+                arrayOf("id"),
+                where,
+                args,
+                null,
+                null,
+                null,
+                "1",
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else summary.id
+            }
+        }
+        return writableDatabase.insert("book_text_summaries", null, values)
+    }
+
+    fun deleteTextSummary(summaryId: Long) {
+        writableDatabase.delete("book_text_summaries", "id = ?", arrayOf(summaryId.toString()))
+    }
+
+    private fun Cursor.toTextSummary() = BookTextSummary(
+        id = long("id"),
+        bookId = long("book_id"),
+        kind = TextSummaryKind.fromStorage(string("kind")),
+        chapterKey = string("chapter_key"),
+        chapterTitle = nullableString("chapter_title"),
+        pageNumber = nullableInt("page_number"),
+        sourceRef = nullableString("source_ref"),
+        text = string("summary_text"),
+        origin = TextSummaryOrigin.fromStorage(string("origin")),
+        updatedAt = long("updated_at"),
+    )
+
     fun deleteBookImage(imageId: Long): String? {
         val path = readableDatabase.query(
             "book_images",
@@ -514,6 +633,12 @@ class AthenaDatabase(context: Context) :
         val index = optionalColumn(name)
         if (index < 0 || isNull(index)) return null
         return getString(index)
+    }
+
+    private fun Cursor.nullableInt(name: String): Int? {
+        val index = optionalColumn(name)
+        if (index < 0 || isNull(index)) return null
+        return getInt(index)
     }
 
     private fun Cursor.nullableLong(name: String): Long? {
@@ -626,6 +751,6 @@ class AthenaDatabase(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "athena.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 7
     }
 }

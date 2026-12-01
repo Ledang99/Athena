@@ -144,6 +144,22 @@ class EbookRepository(private val context: Context) {
         }
     }
 
+    fun textSummaries(bookId: Long): List<BookTextSummary> = database.textSummaries(bookId)
+
+    fun saveTextSummary(summary: BookTextSummary): Long = database.upsertTextSummary(summary)
+
+    fun deleteTextSummary(summaryId: Long) = database.deleteTextSummary(summaryId)
+
+    fun extractOpeningText(book: Book, toc: List<BookTocItem>): ChapterText? {
+        val uri = Uri.parse(book.uri)
+        val opening = BookSummarizer.preferredOpeningItem(toc)
+        return when (book.mimeType) {
+            PDF_MIME -> extractPdfOpening(uri, opening)
+            EPUB_MIME -> extractEpubOpeningText(uri, opening)
+            else -> null
+        }
+    }
+
     fun exportBackup(targetUri: Uri, preferences: SharedPreferences): BackupOperationResult = runCatching {
         val books = database.books()
         val booksMap = books.associateBy { it.id }
@@ -163,6 +179,23 @@ class EbookRepository(private val context: Context) {
                 sourcePackage = note.sourcePackage,
                 collections = note.collections,
                 createdAt = note.createdAt,
+            )
+        }
+
+        val allSummaries = database.allTextSummaries()
+        val textSummaryRecords = allSummaries.map { summary ->
+            val linkedBook = booksMap[summary.bookId]
+            TextSummaryBackupRecord(
+                bookSha256 = linkedBook?.sha256,
+                bookTitle = linkedBook?.title,
+                kind = summary.kind.storage,
+                chapterKey = summary.chapterKey,
+                chapterTitle = summary.chapterTitle,
+                pageNumber = summary.pageNumber,
+                sourceRef = summary.sourceRef,
+                text = summary.text,
+                origin = summary.origin.storage,
+                updatedAt = summary.updatedAt,
             )
         }
 
@@ -211,6 +244,7 @@ class EbookRepository(private val context: Context) {
             books = bookRecords,
             notes = noteRecords,
             summaryImages = imageRecords,
+            textSummaries = textSummaryRecords,
         )
 
         resolver.openOutputStream(targetUri)?.use { out ->
@@ -238,11 +272,12 @@ class EbookRepository(private val context: Context) {
 
         BackupOperationResult(
             success = true,
-            message = "Backup created: ${noteRecords.size} notes, ${imageRecords.size} mind maps, ${categories.size} categories saved.",
+            message = "Backup created: ${noteRecords.size} notes, ${imageRecords.size} mind maps, ${textSummaryRecords.size} summaries, ${categories.size} categories saved.",
             notesCount = noteRecords.size,
             imagesCount = imageRecords.size,
             categoriesCount = categories.size,
             booksCount = bookRecords.size,
+            summariesCount = textSummaryRecords.size,
         )
     }.getOrElse { error ->
         BackupOperationResult(false, "Export failed: ${error.localizedMessage ?: error.message}")
@@ -372,13 +407,41 @@ class EbookRepository(private val context: Context) {
             }
         }
 
+        var restoredSummaryCount = 0
+        payload.textSummaries.forEach { record ->
+            if (record.text.isBlank()) return@forEach
+            val linkedBook = record.bookSha256?.let { booksBySha[it] }
+                ?: record.bookTitle?.let { booksByTitle[it.lowercase()] }
+            if (linkedBook == null) return@forEach
+            val existing = database.textSummaries(linkedBook.id)
+            val alreadySaved = existing.any {
+                it.kind.storage == record.kind && it.chapterKey == record.chapterKey
+            }
+            if (!alreadySaved) {
+                database.upsertTextSummary(
+                    BookTextSummary(
+                        bookId = linkedBook.id,
+                        kind = TextSummaryKind.fromStorage(record.kind),
+                        chapterKey = record.chapterKey,
+                        chapterTitle = record.chapterTitle,
+                        pageNumber = record.pageNumber,
+                        sourceRef = record.sourceRef,
+                        text = record.text,
+                        origin = TextSummaryOrigin.fromStorage(record.origin),
+                    ),
+                )
+                restoredSummaryCount++
+            }
+        }
+
         BackupOperationResult(
             success = true,
-            message = "Restore complete: $restoredNoteCount notes, $restoredImageCount mind maps, ${payload.categories.size} categories restored.",
+            message = "Restore complete: $restoredNoteCount notes, $restoredImageCount mind maps, $restoredSummaryCount summaries, ${payload.categories.size} categories restored.",
             notesCount = restoredNoteCount,
             imagesCount = restoredImageCount,
             categoriesCount = payload.categories.size,
             booksCount = restoredBookCount,
+            summariesCount = restoredSummaryCount,
         )
     }.getOrElse { error ->
         BackupOperationResult(false, "Restore failed: ${error.localizedMessage ?: error.message}")
@@ -425,25 +488,78 @@ class EbookRepository(private val context: Context) {
         } ?: emptyList()
     }.getOrDefault(emptyList())
 
-    private fun extractPdfChapterText(uri: Uri, tocItem: BookTocItem): ChapterText? = runCatching {
+    private fun extractPdfChapterText(uri: Uri, tocItem: BookTocItem): ChapterText? =
+        extractPdfSpan(uri, tocItem.title, tocItem.pageNumber ?: 1, pageCount = 10)
+
+    private fun extractPdfOpening(uri: Uri, opening: BookTocItem?): ChapterText? {
+        if (opening == null) return extractPdfSpan(uri, "Opening", startPage = 1, pageCount = 8)
+        val fromContents = extractPdfSpan(uri, opening.title, opening.pageNumber ?: 1, pageCount = 6)
+        if (fromContents != null && BookSummarizer.isReadableBookText(fromContents.text)) return fromContents
+        if ((opening.pageNumber ?: 1) != 1) {
+            return extractPdfSpan(uri, "Opening", startPage = 1, pageCount = 8)
+        }
+        return fromContents
+    }
+
+    private fun extractPdfSpan(uri: Uri, title: String, startPage: Int, pageCount: Int): ChapterText? = runCatching {
         resolver.openInputStream(uri)?.use { input ->
             PDDocument.load(input).use { document ->
                 val totalPages = document.numberOfPages
                 if (totalPages == 0) return null
-                val startPage = (tocItem.pageNumber ?: 1).coerceIn(1, totalPages)
-                // Extract up to 10 pages per section/chapter preview to remain fast and responsive
-                val endPage = (startPage + 9).coerceAtMost(totalPages)
+                val start = startPage.coerceIn(1, totalPages)
+                val endPage = (start + pageCount - 1).coerceAtMost(totalPages)
                 val stripper = PDFTextStripper().apply {
-                    this.startPage = startPage
+                    this.startPage = start
                     this.endPage = endPage
                 }
                 val text = stripper.getText(document).trim()
-                val pageRef = if (startPage == endPage) "Page $startPage" else "Pages $startPage–$endPage of $totalPages"
+                val pageRef = if (start == endPage) "Page $start" else "Pages $start–$endPage of $totalPages"
                 ChapterText(
-                    title = tocItem.title,
+                    title = title,
                     text = text.ifBlank { "No extractable text found on $pageRef (the page might be a scanned image)." },
                     sourceRef = pageRef,
                 )
+            }
+        }
+    }.getOrNull()
+
+    private fun extractEpubOpeningText(uri: Uri, opening: BookTocItem?): ChapterText? {
+        if (opening != null) {
+            val chapter = extractEpubChapterText(uri, opening)
+            if (chapter != null && BookSummarizer.isReadableBookText(chapter.text)) return chapter
+        }
+        return extractEpubOpening(uri)
+    }
+
+    private fun extractEpubOpening(uri: Uri): ChapterText? = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            ZipInputStream(input).use { zip ->
+                var checked = 0
+                var found: ChapterText? = null
+                while (checked < 20 && found == null) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name
+                    val lower = name.lowercase()
+                    val isHtml = lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")
+                    val skip = entry.isDirectory || !isHtml ||
+                        lower.contains("nav") || lower.contains("toc") || lower.contains("cover")
+                    if (skip) continue
+                    checked++
+                    val raw = try {
+                        readLimited(zip, 1024 * 1024)
+                    } catch (_: IllegalArgumentException) {
+                        break
+                    }
+                    val text = stripHtmlToText(raw.toString(Charsets.UTF_8))
+                    if (BookSummarizer.isReadableBookText(text)) {
+                        found = ChapterText(
+                            title = "Opening",
+                            text = text,
+                            sourceRef = name.substringAfterLast('/'),
+                        )
+                    }
+                }
+                found
             }
         }
     }.getOrNull()

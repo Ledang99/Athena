@@ -291,6 +291,17 @@ fun AthenaApp(
                             tocLoading = state.dossierTocLoading,
                             activeChapterText = state.activeChapterText,
                             extractingChapterText = state.extractingChapterText,
+                            textSummaries = state.dossierSummaries,
+                            summaryProgress = state.summaryProgress,
+                            onBuildOverview = { viewModel.buildOverview(dossierBook) },
+                            onBuildChapterSummary = { tocItem ->
+                                viewModel.buildChapterSummary(dossierBook, tocItem)
+                            },
+                            onBuildPendingChapters = { viewModel.buildPendingChapterSummaries(dossierBook) },
+                            onSaveWrittenSummary = viewModel::saveWrittenSummary,
+                            onDeleteTextSummary = { summaryId ->
+                                viewModel.deleteTextSummary(summaryId, dossierBook.id)
+                            },
                             onBack = viewModel::closeDossier,
                             onOpenBook = onOpenBook,
                             onAddSummaryImage = { uri, caption ->

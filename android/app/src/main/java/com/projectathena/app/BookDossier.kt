@@ -78,11 +78,16 @@ import androidx.compose.ui.window.DialogProperties
 import com.projectathena.app.data.Book
 import com.projectathena.app.data.BookCategory
 import com.projectathena.app.data.BookSummaryImage
+import com.projectathena.app.data.BookTextSummary
 import com.projectathena.app.data.BookTocItem
 import com.projectathena.app.data.CapturedNote
 import com.projectathena.app.data.ChapterText
+import com.projectathena.app.data.OVERVIEW_CHAPTER_KEY
 import com.projectathena.app.data.ReadingStatus
+import com.projectathena.app.data.TextSummaryKind
+import com.projectathena.app.data.TextSummaryOrigin
 import com.projectathena.app.data.collectionLabels
+import com.projectathena.app.data.summaryKey
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -100,6 +105,13 @@ fun BookDossierScreen(
     tocLoading: Boolean = false,
     activeChapterText: ChapterText? = null,
     extractingChapterText: Boolean = false,
+    textSummaries: List<BookTextSummary> = emptyList(),
+    summaryProgress: String? = null,
+    onBuildOverview: () -> Unit = {},
+    onBuildChapterSummary: (BookTocItem) -> Unit = {},
+    onBuildPendingChapters: () -> Unit = {},
+    onSaveWrittenSummary: (BookTextSummary) -> Unit = {},
+    onDeleteTextSummary: (Long) -> Unit = {},
     onBack: () -> Unit,
     onOpenBook: (Book) -> Unit,
     onAddSummaryImage: (Uri, String?) -> Unit,
@@ -116,6 +128,12 @@ fun BookDossierScreen(
     var fullScreenImage by remember { mutableStateOf<BookSummaryImage?>(null) }
     var pendingImageUri by remember { mutableStateOf<Uri?>(null) }
     var statusDropdownExpanded by remember { mutableStateOf(false) }
+    var editingSummary by remember { mutableStateOf<BookTextSummary?>(null) }
+    val overview = textSummaries.firstOrNull { it.kind == TextSummaryKind.OVERVIEW }
+    val chapterSummaries = textSummaries
+        .filter { it.kind == TextSummaryKind.CHAPTER }
+        .associateBy { it.chapterKey }
+    val summarizing = summaryProgress != null
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
@@ -270,6 +288,28 @@ fun BookDossierScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                BookSummarySection(
+                    overview = overview,
+                    busy = summarizing,
+                    progress = summaryProgress,
+                    isEink = isEink,
+                    onBuild = onBuildOverview,
+                    onWrite = {
+                        editingSummary = BookTextSummary(
+                            bookId = book.id,
+                            kind = TextSummaryKind.OVERVIEW,
+                            chapterKey = OVERVIEW_CHAPTER_KEY,
+                            chapterTitle = book.title,
+                            text = overview?.text.orEmpty(),
+                            origin = TextSummaryOrigin.WRITTEN,
+                        )
+                    },
+                    onEdit = { editingSummary = overview },
+                    onDelete = { overview?.let { onDeleteTextSummary(it.id) } },
+                )
             }
 
             // Mind Maps & Visual Summaries section
@@ -427,10 +467,18 @@ fun BookDossierScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Extracted chapters and sections. Tap any chapter to read or cite text.",
+                            "Summaries are quoted from this file. Tap a chapter to read it.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (tocItems.isNotEmpty()) {
+                        TextButton(
+                            onClick = onBuildPendingChapters,
+                            enabled = !summarizing,
+                        ) {
+                            Text("Summarize")
+                        }
                     }
                 }
             }
@@ -471,33 +519,71 @@ fun BookDossierScreen(
                         ),
                         border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
                     ) {
-                        Row(
+                        val chapterSummary = chapterSummaries[tocItem.summaryKey()]
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
                                     start = (16 + tocItem.level * 16).dp,
-                                    end = 16.dp,
-                                    top = 12.dp,
-                                    bottom = 12.dp,
+                                    end = 8.dp,
+                                    top = 8.dp,
+                                    bottom = 4.dp,
                                 ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                tocItem.title,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (tocItem.level == 0) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (tocItem.pageNumber != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Text(
-                                    "p. ${tocItem.pageNumber}",
+                                    tocItem.title,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (tocItem.level == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (tocItem.pageNumber != null) {
+                                    Text(
+                                        "p. ${tocItem.pageNumber}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                            if (chapterSummary != null) {
+                                Text(
+                                    chapterSummary.text,
+                                    modifier = Modifier.padding(top = 6.dp, end = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    summaryOriginLabel(chapterSummary),
+                                    modifier = Modifier.padding(top = 4.dp),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 8.dp),
                                 )
+                                Row {
+                                    TextButton(
+                                        onClick = { editingSummary = chapterSummary },
+                                        enabled = !summarizing,
+                                    ) { Text("Edit") }
+                                    TextButton(
+                                        onClick = { onBuildChapterSummary(tocItem) },
+                                        enabled = !summarizing,
+                                    ) { Text("Rebuild") }
+                                    TextButton(
+                                        onClick = { onDeleteTextSummary(chapterSummary.id) },
+                                        enabled = !summarizing,
+                                    ) { Text("Remove") }
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { onBuildChapterSummary(tocItem) },
+                                    enabled = !summarizing,
+                                ) { Text("Summarize chapter") }
                             }
                         }
                     }
@@ -530,6 +616,17 @@ fun BookDossierScreen(
         )
     }
 
+    editingSummary?.let { draft ->
+        EditSummaryDialog(
+            summary = draft,
+            onDismiss = { editingSummary = null },
+            onSave = { text ->
+                onSaveWrittenSummary(draft.copy(text = text))
+                editingSummary = null
+            },
+        )
+    }
+
     // Chapter Text Extraction Dialog
     if (extractingChapterText) {
         AlertDialog(
@@ -558,6 +655,119 @@ fun BookDossierScreen(
             },
         )
     }
+}
+
+@Composable
+private fun BookSummarySection(
+    overview: BookTextSummary?,
+    busy: Boolean,
+    progress: String?,
+    isEink: Boolean,
+    onBuild: () -> Unit,
+    onWrite: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                "60-second overview",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "Quoted from the opening of this file. Athena does not look the book up on the internet.",
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (progress != null) {
+                Text(
+                    progress,
+                    modifier = Modifier.padding(top = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (overview == null) {
+                Row(
+                    modifier = Modifier.padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = onBuild, enabled = !busy) { Text("Build from this book") }
+                    OutlinedButton(onClick = onWrite, enabled = !busy) { Text("Write your own") }
+                }
+            } else {
+                Text(
+                    overview.text,
+                    modifier = Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    summaryOriginLabel(overview),
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
+                    TextButton(onClick = onBuild, enabled = !busy) { Text("Rebuild") }
+                    TextButton(onClick = onDelete, enabled = !busy) { Text("Remove") }
+                }
+            }
+        }
+    }
+}
+
+private fun summaryOriginLabel(summary: BookTextSummary): String {
+    val source = if (summary.origin == TextSummaryOrigin.WRITTEN) "Written by you" else "From this book"
+    val ref = summary.sourceRef?.takeIf { it.isNotBlank() }
+    return if (ref == null) source else "$source · $ref"
+}
+
+@Composable
+private fun EditSummaryDialog(
+    summary: BookTextSummary,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(summary.id, summary.chapterKey) { mutableStateOf(summary.text) }
+    val title = if (summary.kind == TextSummaryKind.OVERVIEW) {
+        "60-second overview"
+    } else {
+        summary.chapterTitle ?: "Chapter summary"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp),
+                placeholder = { Text("Write the summary in your own words") },
+                minLines = 5,
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(text.trim()) },
+                enabled = text.isNotBlank(),
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

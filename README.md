@@ -70,9 +70,10 @@ No file operation is performed from either report.
 The native app in [`android/`](android/) is the phone-first reading inbox:
 
 Download the current test build:
-[`athena-v0.11.0-debug.zip`](releases/athena-v0.11.0-debug.zip)
+[`athena-v0.12.0-debug.zip`](releases/athena-v0.12.0-debug.zip)
 
-- **Backup & Restore**: export a complete `.zip` archive containing all notes, mind-map image attachments, custom categories, reading statuses, and folder links to save or restore after reinstalling
+- **Book and chapter summaries**: a 60-second overview and short chapter summaries quoted from the ebook itself, each kept with the chapter or page it came from. You can also write or paste your own wording. Nothing is fetched from the internet. Summaries are included in Backup & Restore.
+- **Backup & Restore**: export a complete `.zip` archive containing all notes, text summaries, mind-map image attachments, custom categories, reading statuses, and folder links to save or restore after reinstalling
 - **E-Ink / High-Contrast Mode**: pure black-and-white mode with zero dithering and crisp borders for e-paper readers (Boox, Meebook)
 - **Renamed to Athena**: clean, refined identity across launcher and reading shelf
 - **Table of Contents & Text Extraction (Phase B)**: extract embedded bookmarks, chapter outlines, and chapter texts from PDF and EPUB ebooks directly inside the Dossier, with one-tap excerpt saving to notes
@@ -128,5 +129,7 @@ cd android
 
 ## Planned later
 
-Laptop pairing, Wi-Fi transfer, text extraction, topic search, and
-Ollama-powered summaries are intentionally outside this Android test build.
+Laptop pairing, Wi-Fi transfer, topic search, and model-written
+summaries are intentionally outside this Android test build. The
+overview and chapter summaries already in the app are quoted from the
+ebook file on the phone.

@@ -145,6 +145,19 @@ class BookDossierModelsTest {
                     createdAt = 123456789L,
                 ),
             ),
+            textSummaries = listOf(
+                TextSummaryBackupRecord(
+                    bookSha256 = "abc123sha",
+                    bookTitle = "Atomic Habits",
+                    kind = "overview",
+                    chapterKey = "",
+                    chapterTitle = "The Surprising Power of Atomic Habits",
+                    sourceRef = "Pages 1–6 of 320",
+                    text = "Small improvements compound when they are repeated.",
+                    origin = "book",
+                    updatedAt = 123456789L,
+                ),
+            ),
         )
 
         val jsonString = payload.toJson().toString()
@@ -166,5 +179,28 @@ class BookDossierModelsTest {
         assertEquals(1, parsed.summaryImages.size)
         assertEquals("summaries/mindmap_1.jpg", parsed.summaryImages[0].relativePath)
         assertEquals("4 Laws of Behavior Change", parsed.summaryImages[0].caption)
+        assertEquals(1, parsed.textSummaries.size)
+        assertEquals("overview", parsed.textSummaries[0].kind)
+        assertEquals("Pages 1–6 of 320", parsed.textSummaries[0].sourceRef)
+        assertEquals("book", parsed.textSummaries[0].origin)
+    }
+
+    @Test
+    fun olderBackupWithoutTextSummariesParses() {
+        val parsed = parseBackupPayload("""{"version":1,"appVersion":"0.11.0","notes":[]}""")
+        assertEquals(0, parsed.textSummaries.size)
+        assertEquals("0.11.0", parsed.appVersion)
+    }
+
+    @Test
+    fun chapterSummaryKeyStaysStable() {
+        val item = BookTocItem(
+            title = "Chapter 1: The Surprising Power",
+            level = 0,
+            pageNumber = 9,
+            resourceHref = "text/ch1.xhtml#start",
+        )
+        assertEquals(item.summaryKey(), item.copy().summaryKey())
+        assertEquals("chapter 1 the surprising power|9|text/ch1.xhtml", item.summaryKey())
     }
 }

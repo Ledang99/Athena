@@ -44,6 +44,49 @@ data class ChapterText(
     val sourceRef: String? = null,
 )
 
+enum class TextSummaryKind(val storage: String) {
+    OVERVIEW("overview"),
+    CHAPTER("chapter"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String): TextSummaryKind =
+            entries.firstOrNull { it.storage == value } ?: CHAPTER
+    }
+}
+
+enum class TextSummaryOrigin(val storage: String) {
+    BOOK("book"),
+    WRITTEN("written"),
+    ;
+
+    companion object {
+        fun fromStorage(value: String): TextSummaryOrigin =
+            entries.firstOrNull { it.storage == value } ?: BOOK
+    }
+}
+
+data class BookTextSummary(
+    val id: Long = 0,
+    val bookId: Long,
+    val kind: TextSummaryKind,
+    val chapterKey: String,
+    val chapterTitle: String? = null,
+    val pageNumber: Int? = null,
+    val sourceRef: String? = null,
+    val text: String,
+    val origin: TextSummaryOrigin = TextSummaryOrigin.BOOK,
+    val updatedAt: Long = 0L,
+)
+
+fun BookTocItem.summaryKey(): String {
+    val href = resourceHref?.substringBefore('#')?.lowercase().orEmpty()
+    val page = pageNumber?.toString().orEmpty()
+    return "${normalizeForMatch(title)}|$page|$href"
+}
+
+const val OVERVIEW_CHAPTER_KEY = ""
+
 data class CapturedNote(
     val id: Long,
     val bookId: Long? = null,
@@ -200,10 +243,23 @@ data class SummaryImageBackupRecord(
     val createdAt: Long = 0L,
 )
 
+data class TextSummaryBackupRecord(
+    val bookSha256: String? = null,
+    val bookTitle: String? = null,
+    val kind: String = "chapter",
+    val chapterKey: String = "",
+    val chapterTitle: String? = null,
+    val pageNumber: Int? = null,
+    val sourceRef: String? = null,
+    val text: String,
+    val origin: String = "book",
+    val updatedAt: Long = 0L,
+)
+
 data class AthenaBackupPayload(
     val version: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
-    val appVersion: String = "0.11.0",
+    val appVersion: String = "0.12.0",
     val categories: List<BookCategory> = emptyList(),
     val libraryFolders: List<String> = emptyList(),
     val preferredViewerPackage: String? = null,
@@ -212,6 +268,7 @@ data class AthenaBackupPayload(
     val books: List<BookBackupRecord> = emptyList(),
     val notes: List<NoteBackupRecord> = emptyList(),
     val summaryImages: List<SummaryImageBackupRecord> = emptyList(),
+    val textSummaries: List<TextSummaryBackupRecord> = emptyList(),
 )
 
 data class BackupOperationResult(
@@ -221,6 +278,7 @@ data class BackupOperationResult(
     val imagesCount: Int = 0,
     val categoriesCount: Int = 0,
     val booksCount: Int = 0,
+    val summariesCount: Int = 0,
 )
 
 fun AthenaBackupPayload.toJson(): JSONObject {
@@ -287,6 +345,23 @@ fun AthenaBackupPayload.toJson(): JSONObject {
         imgsArr.put(item)
     }
     root.put("summaryImages", imgsArr)
+
+    val textArr = JSONArray()
+    textSummaries.forEach { summary ->
+        val item = JSONObject()
+        item.put("bookSha256", summary.bookSha256 ?: JSONObject.NULL)
+        item.put("bookTitle", summary.bookTitle ?: JSONObject.NULL)
+        item.put("kind", summary.kind)
+        item.put("chapterKey", summary.chapterKey)
+        item.put("chapterTitle", summary.chapterTitle ?: JSONObject.NULL)
+        item.put("pageNumber", summary.pageNumber ?: JSONObject.NULL)
+        item.put("sourceRef", summary.sourceRef ?: JSONObject.NULL)
+        item.put("text", summary.text)
+        item.put("origin", summary.origin)
+        item.put("updatedAt", summary.updatedAt)
+        textArr.put(item)
+    }
+    root.put("textSummaries", textArr)
 
     return root
 }
@@ -369,10 +444,33 @@ fun parseBackupPayload(jsonStr: String): AthenaBackupPayload {
         }
     }
 
+    val textSummaries = mutableListOf<TextSummaryBackupRecord>()
+    root.optJSONArray("textSummaries")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val item = arr.getJSONObject(i)
+            textSummaries += TextSummaryBackupRecord(
+                bookSha256 = if (item.isNull("bookSha256")) null else item.optString("bookSha256"),
+                bookTitle = if (item.isNull("bookTitle")) null else item.optString("bookTitle"),
+                kind = item.optString("kind", "chapter"),
+                chapterKey = item.optString("chapterKey", ""),
+                chapterTitle = if (item.isNull("chapterTitle")) null else item.optString("chapterTitle"),
+                pageNumber = if (!item.has("pageNumber") || item.isNull("pageNumber")) {
+                    null
+                } else {
+                    item.optInt("pageNumber")
+                },
+                sourceRef = if (item.isNull("sourceRef")) null else item.optString("sourceRef"),
+                text = item.optString("text"),
+                origin = item.optString("origin", "book"),
+                updatedAt = item.optLong("updatedAt", 0L),
+            )
+        }
+    }
+
     return AthenaBackupPayload(
         version = root.optInt("version", 1),
         createdAt = root.optLong("createdAt", System.currentTimeMillis()),
-        appVersion = root.optString("appVersion", "0.11.0"),
+        appVersion = root.optString("appVersion", "0.12.0"),
         categories = catsList,
         libraryFolders = foldersList,
         preferredViewerPackage = if (root.isNull("preferredViewerPackage")) null else root.optString("preferredViewerPackage"),
@@ -381,5 +479,6 @@ fun parseBackupPayload(jsonStr: String): AthenaBackupPayload {
         books = booksList,
         notes = notesList,
         summaryImages = imgsList,
+        textSummaries = textSummaries,
     )
 }
