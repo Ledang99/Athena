@@ -1,8 +1,11 @@
 package com.projectathena.app
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -158,6 +161,12 @@ fun AthenaApp(
         val message = state.message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         viewModel.clearMessage()
+    }
+
+    val dossierVisible = screen == Screen.LIBRARY &&
+        state.books.any { it.id == state.selectedDossierBookId }
+    BackHandler(enabled = dossierVisible) {
+        viewModel.closeDossier()
     }
 
     val showBrandBar = screen != Screen.LIBRARY && state.selectedDossierBookId == null
@@ -1117,6 +1126,32 @@ private fun SettingsScreen(
                 }
             }
         }
+
+        item {
+            Card(
+                border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        "About",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Athena",
+                        modifier = Modifier.padding(top = 10.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        installedAppVersion(),
+                        modifier = Modifier.padding(top = 2.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 
     editingCategory?.let { category ->
@@ -1151,6 +1186,24 @@ private fun SettingsScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun installedAppVersion(): String {
+    val context = LocalContext.current
+    return remember {
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        val name = packageInfo.versionName?.takeIf { it.isNotBlank() } ?: "0.13.0"
+        "Version $name"
     }
 }
 

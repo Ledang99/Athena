@@ -259,7 +259,7 @@ data class TextSummaryBackupRecord(
 data class AthenaBackupPayload(
     val version: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
-    val appVersion: String = "0.12.0",
+    val appVersion: String = "0.13.0",
     val categories: List<BookCategory> = emptyList(),
     val libraryFolders: List<String> = emptyList(),
     val preferredViewerPackage: String? = null,
@@ -470,7 +470,7 @@ fun parseBackupPayload(jsonStr: String): AthenaBackupPayload {
     return AthenaBackupPayload(
         version = root.optInt("version", 1),
         createdAt = root.optLong("createdAt", System.currentTimeMillis()),
-        appVersion = root.optString("appVersion", "0.12.0"),
+        appVersion = root.optString("appVersion", "0.13.0"),
         categories = catsList,
         libraryFolders = foldersList,
         preferredViewerPackage = if (root.isNull("preferredViewerPackage")) null else root.optString("preferredViewerPackage"),
