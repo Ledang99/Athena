@@ -70,10 +70,10 @@ No file operation is performed from either report.
 The native app in [`android/`](android/) is the phone-first reading inbox:
 
 Download the current test build:
-[`athena-v0.13.0-debug.zip`](releases/athena-v0.13.0-debug.zip)
+[`athena-v0.14.0-debug.zip`](releases/athena-v0.14.0-debug.zip)
 
 - **Back returns to the library**: the phone back button closes the open book and stays in Athena. It leaves the app only from the library. The book screen uses a back icon, and Settings shows the installed version.
-- **Book and chapter summaries**: a 60-second overview and short chapter summaries quoted from the ebook itself, each kept with the chapter or page it came from. You can also write or paste your own wording. Nothing is fetched from the internet. Summaries are included in Backup & Restore.
+- **Book and chapter summaries**: open a book, or choose **Summary** from its menu, then tap **Summarize this book**. The overview and the first chapters appear together at the top of that page, quoted from the file. Nothing is fetched from the internet. Summaries are included in Backup & Restore.
 - **Backup & Restore**: export a complete `.zip` archive containing all notes, text summaries, mind-map image attachments, custom categories, reading statuses, and folder links to save or restore after reinstalling
 - **E-Ink / High-Contrast Mode**: pure black-and-white mode with zero dithering and crisp borders for e-paper readers (Boox, Meebook)
 - **Renamed to Athena**: clean, refined identity across launcher and reading shelf

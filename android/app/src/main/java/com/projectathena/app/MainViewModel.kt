@@ -379,6 +379,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeChapterText = null, extractingChapterText = false) }
     }
 
+    fun summarizeBook(book: Book) {
+        if (!summaryActive.compareAndSet(false, true)) {
+            _uiState.update { it.copy(message = "A summary is already being built.") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                showSummaryProgress(book.id, "Reading this book…")
+                val overviewProblem = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val toc = _uiState.value.dossierToc.ifEmpty {
+                            repository.extractTableOfContents(book)
+                        }
+                        val opening = repository.extractOpeningText(book, toc)
+                            ?: return@runCatching "This file has no readable opening."
+                        val summary = BookSummarizer.summarize(opening.text, BookSummarizer.Profile.OVERVIEW)
+                            ?: return@runCatching "This file has no text Athena can quote. Scanned pages need a text layer."
+                        repository.saveTextSummary(
+                            BookTextSummary(
+                                bookId = book.id,
+                                kind = TextSummaryKind.OVERVIEW,
+                                chapterKey = OVERVIEW_CHAPTER_KEY,
+                                chapterTitle = opening.title,
+                                sourceRef = opening.sourceRef,
+                                text = summary,
+                                origin = TextSummaryOrigin.BOOK,
+                            ),
+                        )
+                        null
+                    }.getOrElse { error ->
+                        "Could not read this book: ${error.message ?: "unknown error"}"
+                    }
+                }
+                if (overviewProblem != null || _uiState.value.selectedDossierBookId != book.id) {
+                    publishSummaries(book.id, overviewProblem ?: "Summary stopped.")
+                    return@launch
+                }
+
+                val toc = _uiState.value.dossierToc.ifEmpty {
+                    withContext(Dispatchers.IO) { repository.extractTableOfContents(book) }
+                }
+                val existing = withContext(Dispatchers.IO) {
+                    repository.textSummaries(book.id)
+                        .filter { it.kind == TextSummaryKind.CHAPTER }
+                        .map { it.chapterKey }
+                        .toSet()
+                }
+                val pending = toc
+                    .filter { it.summaryKey() !in existing }
+                    .sortedBy { it.level }
+                    .take(8)
+                var saved = 0
+                var failed = 0
+                for ((index, item) in pending.withIndex()) {
+                    if (_uiState.value.selectedDossierBookId != book.id) break
+                    showSummaryProgress(book.id, "Chapter ${index + 1} of ${pending.size}")
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { generateChapterSummary(book, item) }.getOrDefault(false)
+                    }
+                    if (ok) saved++ else failed++
+                }
+                val message = when {
+                    pending.isEmpty() -> "Book summary is ready."
+                    saved == 0 -> "Book summary is ready. Those chapters had no readable text."
+                    failed == 0 -> "Book summary is ready, with $saved chapters."
+                    else -> "Book summary is ready, with $saved chapters."
+                }
+                publishSummaries(book.id, message)
+            } finally {
+                summaryActive.set(false)
+            }
+        }
+    }
+
     fun buildOverview(book: Book) {
         if (!summaryActive.compareAndSet(false, true)) {
             _uiState.update { it.copy(message = "A summary is already being built.") }

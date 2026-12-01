@@ -302,11 +302,7 @@ fun AthenaApp(
                             extractingChapterText = state.extractingChapterText,
                             textSummaries = state.dossierSummaries,
                             summaryProgress = state.summaryProgress,
-                            onBuildOverview = { viewModel.buildOverview(dossierBook) },
-                            onBuildChapterSummary = { tocItem ->
-                                viewModel.buildChapterSummary(dossierBook, tocItem)
-                            },
-                            onBuildPendingChapters = { viewModel.buildPendingChapterSummaries(dossierBook) },
+                            onSummarizeBook = { viewModel.summarizeBook(dossierBook) },
                             onSaveWrittenSummary = viewModel::saveWrittenSummary,
                             onDeleteTextSummary = { summaryId ->
                                 viewModel.deleteTextSummary(summaryId, dossierBook.id)
@@ -1202,7 +1198,7 @@ private fun installedAppVersion(): String {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0)
         }
-        val name = packageInfo.versionName?.takeIf { it.isNotBlank() } ?: "0.13.0"
+        val name = packageInfo.versionName?.takeIf { it.isNotBlank() } ?: "0.14.0"
         "Version $name"
     }
 }

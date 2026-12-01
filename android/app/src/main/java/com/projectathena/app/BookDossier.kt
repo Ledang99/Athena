@@ -49,7 +49,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -110,9 +109,7 @@ fun BookDossierScreen(
     extractingChapterText: Boolean = false,
     textSummaries: List<BookTextSummary> = emptyList(),
     summaryProgress: String? = null,
-    onBuildOverview: () -> Unit = {},
-    onBuildChapterSummary: (BookTocItem) -> Unit = {},
-    onBuildPendingChapters: () -> Unit = {},
+    onSummarizeBook: () -> Unit = {},
     onSaveWrittenSummary: (BookTextSummary) -> Unit = {},
     onDeleteTextSummary: (Long) -> Unit = {},
     onBack: () -> Unit,
@@ -208,6 +205,31 @@ fun BookDossierScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item {
+                BookSummarySection(
+                    overview = overview,
+                    chapters = tocItems.mapNotNull { item ->
+                        chapterSummaries[item.summaryKey()]?.let { item to it }
+                    },
+                    busy = summarizing,
+                    progress = summaryProgress,
+                    isEink = isEink,
+                    onSummarize = onSummarizeBook,
+                    onWrite = {
+                        editingSummary = BookTextSummary(
+                            bookId = book.id,
+                            kind = TextSummaryKind.OVERVIEW,
+                            chapterKey = OVERVIEW_CHAPTER_KEY,
+                            chapterTitle = book.title,
+                            text = overview?.text.orEmpty(),
+                            origin = TextSummaryOrigin.WRITTEN,
+                        )
+                    },
+                    onEdit = { overview?.let { editingSummary = it } },
+                    onDelete = { overview?.let { onDeleteTextSummary(it.id) } },
+                )
+            }
+
             // Book overview card
             item {
                 Card(
@@ -312,28 +334,6 @@ fun BookDossierScreen(
                         }
                     }
                 }
-            }
-
-            item {
-                BookSummarySection(
-                    overview = overview,
-                    busy = summarizing,
-                    progress = summaryProgress,
-                    isEink = isEink,
-                    onBuild = onBuildOverview,
-                    onWrite = {
-                        editingSummary = BookTextSummary(
-                            bookId = book.id,
-                            kind = TextSummaryKind.OVERVIEW,
-                            chapterKey = OVERVIEW_CHAPTER_KEY,
-                            chapterTitle = book.title,
-                            text = overview?.text.orEmpty(),
-                            origin = TextSummaryOrigin.WRITTEN,
-                        )
-                    },
-                    onEdit = { editingSummary = overview },
-                    onDelete = { overview?.let { onDeleteTextSummary(it.id) } },
-                )
             }
 
             // Mind Maps & Visual Summaries section
@@ -486,23 +486,15 @@ fun BookDossierScreen(
                 ) {
                     Column {
                         Text(
-                            "Table of Contents & Chapters",
+                            "Chapters",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Summaries are quoted from this file. Tap a chapter to read it.",
+                            "Tap a chapter to read it.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    if (tocItems.isNotEmpty()) {
-                        TextButton(
-                            onClick = onBuildPendingChapters,
-                            enabled = !summarizing,
-                        ) {
-                            Text("Summarize")
-                        }
                     }
                 }
             }
@@ -543,7 +535,6 @@ fun BookDossierScreen(
                         ),
                         border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
                     ) {
-                        val chapterSummary = chapterSummaries[tocItem.summaryKey()]
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -575,39 +566,6 @@ fun BookDossierScreen(
                                         modifier = Modifier.padding(start = 8.dp),
                                     )
                                 }
-                            }
-                            if (chapterSummary != null) {
-                                Text(
-                                    chapterSummary.text,
-                                    modifier = Modifier.padding(top = 6.dp, end = 8.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    summaryOriginLabel(chapterSummary),
-                                    modifier = Modifier.padding(top = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row {
-                                    TextButton(
-                                        onClick = { editingSummary = chapterSummary },
-                                        enabled = !summarizing,
-                                    ) { Text("Edit") }
-                                    TextButton(
-                                        onClick = { onBuildChapterSummary(tocItem) },
-                                        enabled = !summarizing,
-                                    ) { Text("Rebuild") }
-                                    TextButton(
-                                        onClick = { onDeleteTextSummary(chapterSummary.id) },
-                                        enabled = !summarizing,
-                                    ) { Text("Remove") }
-                                }
-                            } else {
-                                TextButton(
-                                    onClick = { onBuildChapterSummary(tocItem) },
-                                    enabled = !summarizing,
-                                ) { Text("Summarize chapter") }
                             }
                         }
                     }
@@ -684,26 +642,28 @@ fun BookDossierScreen(
 @Composable
 private fun BookSummarySection(
     overview: BookTextSummary?,
+    chapters: List<Pair<BookTocItem, BookTextSummary>>,
     busy: Boolean,
     progress: String?,
     isEink: Boolean,
-    onBuild: () -> Unit,
+    onSummarize: () -> Unit,
     onWrite: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val hasSummary = overview != null || chapters.isNotEmpty()
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = if (isEink) BorderStroke(1.5.dp, Color.Black) else null,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                "60-second overview",
-                style = MaterialTheme.typography.titleMedium,
+                "Summary",
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Quoted from the opening of this file. Athena does not look the book up on the internet.",
+                "Tap once. Athena reads this file and writes a short overview, then the first chapters.",
                 modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -711,24 +671,30 @@ private fun BookSummarySection(
             if (progress != null) {
                 Text(
                     progress,
-                    modifier = Modifier.padding(top = 10.dp),
+                    modifier = Modifier.padding(top = 12.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
-            if (overview == null) {
-                Row(
-                    modifier = Modifier.padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = onBuild, enabled = !busy) { Text("Build from this book") }
-                    OutlinedButton(onClick = onWrite, enabled = !busy) { Text("Write your own") }
+            Button(
+                onClick = onSummarize,
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                Text(if (hasSummary) "Summarize again" else "Summarize this book")
+            }
+            if (!hasSummary) {
+                TextButton(onClick = onWrite, enabled = !busy) {
+                    Text("Or write your own")
                 }
-            } else {
+            }
+            if (overview != null) {
                 Text(
                     overview.text,
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = 14.dp),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -737,13 +703,32 @@ private fun BookSummarySection(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                Row {
                     TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
-                    TextButton(onClick = onBuild, enabled = !busy) { Text("Rebuild") }
                     TextButton(onClick = onDelete, enabled = !busy) { Text("Remove") }
+                }
+            }
+            chapters.forEach { (item, summary) ->
+                HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    item.title,
+                    modifier = Modifier.padding(top = 10.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    summary.text,
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                val page = item.pageNumber?.let { "Page $it" } ?: summary.sourceRef
+                if (!page.isNullOrBlank()) {
+                    Text(
+                        page,
+                        modifier = Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

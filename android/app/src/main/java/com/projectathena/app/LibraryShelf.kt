@@ -701,7 +701,7 @@ private fun BookOverflowMenu(
             },
         )
         DropdownMenuItem(
-            text = { Text("Mind maps & notes") },
+            text = { Text("Summary") },
             onClick = {
                 onDismiss()
                 onOpenDossier(book)
