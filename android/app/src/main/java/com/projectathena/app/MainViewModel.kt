@@ -78,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences(PREFERENCES, 0)
     private val operationActive = AtomicBoolean(false)
     private val summaryActive = AtomicBoolean(false)
+    private val tocCache = HashMap<String, List<BookTocItem>>()
     private val initialThemeMode = ThemeMode.fromStorage(
         preferences.getString(THEME_MODE, null),
         preferences.getBoolean(DARK_MODE, false),
@@ -251,14 +252,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openDossier(bookId: Long) {
+        val cachedToc = _uiState.value.books.firstOrNull { it.id == bookId }?.let { tocCache[tocKey(it)] }
         _uiState.update {
             it.copy(
                 selectedDossierBookId = bookId,
                 dossierImages = emptyList(),
                 dossierNotes = emptyList(),
-                dossierToc = emptyList(),
+                dossierToc = cachedToc.orEmpty(),
                 dossierSummaries = emptyList(),
-                dossierTocLoading = true,
+                dossierTocLoading = cachedToc == null,
                 summaryProgress = null,
                 activeChapterText = null,
                 extractingChapterText = false,
@@ -332,7 +334,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadDossierData(bookId: Long) {
         viewModelScope.launch {
-            _uiState.update { it.copy(dossierTocLoading = true) }
+            val book = _uiState.value.books.firstOrNull { it.id == bookId }
+            val cachedToc = book?.let { tocCache[tocKey(it)] }
             val (images, notes, summaries) = withContext(Dispatchers.IO) {
                 Triple(
                     repository.bookImages(bookId),
@@ -340,22 +343,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.textSummaries(bookId),
                 )
             }
-            val book = _uiState.value.books.firstOrNull { it.id == bookId }
-            val toc = if (book != null) {
-                withContext(Dispatchers.IO) {
-                    repository.extractTableOfContents(book)
-                }
-            } else {
-                emptyList()
-            }
+            if (_uiState.value.selectedDossierBookId != bookId) return@launch
             _uiState.update {
                 it.copy(
                     dossierImages = images,
                     dossierNotes = notes,
                     dossierSummaries = summaries,
-                    dossierToc = toc,
-                    dossierTocLoading = false,
+                    dossierToc = cachedToc ?: it.dossierToc,
+                    dossierTocLoading = cachedToc == null && book != null,
                 )
+            }
+            if (cachedToc != null || book == null) return@launch
+            val toc = withContext(Dispatchers.IO) { repository.extractTableOfContents(book) }
+            tocCache[tocKey(book)] = toc
+            if (_uiState.value.selectedDossierBookId != bookId) return@launch
+            _uiState.update {
+                it.copy(dossierToc = toc, dossierTocLoading = false)
             }
         }
     }
@@ -364,7 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(extractingChapterText = true) }
             val extracted = withContext(Dispatchers.IO) {
-                repository.extractChapterText(book, tocItem)
+                repository.extractChapterText(book, tocItem, _uiState.value.dossierToc)
             }
             _uiState.update {
                 it.copy(
@@ -387,177 +390,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 showSummaryProgress(book.id, "Reading this book…")
-                val overviewProblem = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val toc = _uiState.value.dossierToc.ifEmpty {
-                            repository.extractTableOfContents(book)
-                        }
-                        val opening = repository.extractOpeningText(book, toc)
-                            ?: return@runCatching "This file has no readable opening."
-                        val summary = BookSummarizer.summarize(opening.text, BookSummarizer.Profile.OVERVIEW)
-                            ?: return@runCatching "This file has no text Athena can quote. Scanned pages need a text layer."
-                        repository.saveTextSummary(
-                            BookTextSummary(
-                                bookId = book.id,
-                                kind = TextSummaryKind.OVERVIEW,
-                                chapterKey = OVERVIEW_CHAPTER_KEY,
-                                chapterTitle = opening.title,
-                                sourceRef = opening.sourceRef,
-                                text = summary,
-                                origin = TextSummaryOrigin.BOOK,
-                            ),
-                        )
-                        null
-                    }.getOrElse { error ->
-                        "Could not read this book: ${error.message ?: "unknown error"}"
-                    }
+                val knownToc = tocCache[tocKey(book)]
+                    ?: _uiState.value.dossierToc.takeIf {
+                        _uiState.value.selectedDossierBookId == book.id
+                    }.orEmpty()
+                val extracted = withContext(Dispatchers.IO) {
+                    runCatching { repository.extractSummarySources(book, knownToc) }.getOrNull()
                 }
-                if (overviewProblem != null || _uiState.value.selectedDossierBookId != book.id) {
-                    publishSummaries(book.id, overviewProblem ?: "Summary stopped.")
+                if (extracted == null) {
+                    publishSummaries(book.id, "Could not read this book.")
                     return@launch
                 }
-
-                val toc = _uiState.value.dossierToc.ifEmpty {
-                    withContext(Dispatchers.IO) { repository.extractTableOfContents(book) }
+                if (extracted.toc.isNotEmpty()) tocCache[tocKey(book)] = extracted.toc
+                val overview = extracted.overview?.let { chapter ->
+                    BookSummarizer.summarize(chapter.text, BookSummarizer.Profile.OVERVIEW)
+                        ?.let { chapter to it }
                 }
-                val existing = withContext(Dispatchers.IO) {
-                    repository.textSummaries(book.id)
-                        .filter { it.kind == TextSummaryKind.CHAPTER }
-                        .map { it.chapterKey }
-                        .toSet()
+                if (overview == null) {
+                    publishSummaries(
+                        book.id,
+                        "This file has no text Athena can quote. Scanned pages need a text layer.",
+                        extracted.toc,
+                    )
+                    return@launch
                 }
-                val pending = toc
-                    .filter { it.summaryKey() !in existing }
-                    .sortedBy { it.level }
-                    .take(8)
-                var saved = 0
-                var failed = 0
-                for ((index, item) in pending.withIndex()) {
-                    if (_uiState.value.selectedDossierBookId != book.id) break
-                    showSummaryProgress(book.id, "Chapter ${index + 1} of ${pending.size}")
-                    val ok = withContext(Dispatchers.IO) {
-                        runCatching { generateChapterSummary(book, item) }.getOrDefault(false)
-                    }
-                    if (ok) saved++ else failed++
+                val chapterSummaries = extracted.chapters.mapNotNull { (item, chapter) ->
+                    BookSummarizer.summarize(chapter.text, BookSummarizer.Profile.CHAPTER)
+                        ?.let { item to chapter to it }
                 }
-                val message = when {
-                    pending.isEmpty() -> "Book summary is ready."
-                    saved == 0 -> "Book summary is ready. Those chapters had no readable text."
-                    failed == 0 -> "Book summary is ready, with $saved chapters."
-                    else -> "Book summary is ready, with $saved chapters."
-                }
-                publishSummaries(book.id, message)
-            } finally {
-                summaryActive.set(false)
-            }
-        }
-    }
-
-    fun buildOverview(book: Book) {
-        if (!summaryActive.compareAndSet(false, true)) {
-            _uiState.update { it.copy(message = "A summary is already being built.") }
-            return
-        }
-        viewModelScope.launch {
-            try {
-                showSummaryProgress(book.id, "Reading the opening of this book…")
-                val failure = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val toc = _uiState.value.dossierToc.ifEmpty { repository.extractTableOfContents(book) }
-                        val opening = repository.extractOpeningText(book, toc)
-                            ?: return@runCatching "This file has no readable opening."
-                        val summary = BookSummarizer.summarize(opening.text, BookSummarizer.Profile.OVERVIEW)
-                            ?: return@runCatching "The opening has no sentences Athena can quote. Scanned pages need a text layer."
+                withContext(Dispatchers.IO) {
+                    val (opening, overviewText) = overview
+                    repository.saveTextSummary(
+                        BookTextSummary(
+                            bookId = book.id,
+                            kind = TextSummaryKind.OVERVIEW,
+                            chapterKey = OVERVIEW_CHAPTER_KEY,
+                            chapterTitle = opening.title,
+                            sourceRef = opening.sourceRef,
+                            text = overviewText,
+                            origin = TextSummaryOrigin.BOOK,
+                        ),
+                    )
+                    chapterSummaries.forEach { (itemAndChapter, text) ->
+                        val (item, chapter) = itemAndChapter
                         repository.saveTextSummary(
                             BookTextSummary(
                                 bookId = book.id,
-                                kind = TextSummaryKind.OVERVIEW,
-                                chapterKey = OVERVIEW_CHAPTER_KEY,
-                                chapterTitle = opening.title,
-                                sourceRef = opening.sourceRef,
-                                text = summary,
+                                kind = TextSummaryKind.CHAPTER,
+                                chapterKey = item.summaryKey(),
+                                chapterTitle = item.title,
+                                pageNumber = item.pageNumber,
+                                sourceRef = chapter.sourceRef,
+                                text = text,
                                 origin = TextSummaryOrigin.BOOK,
                             ),
                         )
-                        null
-                    }.getOrElse { error ->
-                        "Could not read this book: ${error.message ?: "unknown error"}"
                     }
                 }
-                publishSummaries(
-                    book.id,
-                    failure ?: "60-second overview saved from this book.",
-                )
-            } finally {
-                summaryActive.set(false)
-            }
-        }
-    }
-
-    fun buildChapterSummary(book: Book, item: BookTocItem) {
-        if (!summaryActive.compareAndSet(false, true)) {
-            _uiState.update { it.copy(message = "A summary is already being built.") }
-            return
-        }
-        viewModelScope.launch {
-            try {
-                showSummaryProgress(book.id, "Summarizing ${item.title}")
-                val saved = withContext(Dispatchers.IO) {
-                    runCatching { generateChapterSummary(book, item) }.getOrDefault(false)
+                val message = if (chapterSummaries.isEmpty()) {
+                    "Book summary is ready."
+                } else {
+                    "Book summary is ready, with ${chapterSummaries.size} chapters."
                 }
-                publishSummaries(
-                    book.id,
-                    if (saved) {
-                        "Chapter summary saved from this book."
-                    } else {
-                        "No readable text in ${item.title}."
-                    },
-                )
-            } finally {
-                summaryActive.set(false)
-            }
-        }
-    }
-
-    fun buildPendingChapterSummaries(book: Book) {
-        if (!summaryActive.compareAndSet(false, true)) {
-            _uiState.update { it.copy(message = "A summary is already being built.") }
-            return
-        }
-        val existing = _uiState.value.dossierSummaries
-            .filter { it.kind == TextSummaryKind.CHAPTER }
-            .map { it.chapterKey }
-            .toSet()
-        val pending = _uiState.value.dossierToc
-            .filter { it.summaryKey() !in existing }
-            .sortedBy { it.level }
-            .take(8)
-        if (pending.isEmpty()) {
-            summaryActive.set(false)
-            _uiState.update { it.copy(message = "These chapters already have summaries.") }
-            return
-        }
-        viewModelScope.launch {
-            try {
-                var saved = 0
-                var failed = 0
-                for ((index, item) in pending.withIndex()) {
-                    if (_uiState.value.selectedDossierBookId != book.id) break
-                    showSummaryProgress(
-                        book.id,
-                        "Chapter ${index + 1} of ${pending.size} · ${item.title}",
-                    )
-                    val ok = withContext(Dispatchers.IO) {
-                        runCatching { generateChapterSummary(book, item) }.getOrDefault(false)
-                    }
-                    if (ok) saved++ else failed++
-                }
-                val message = when {
-                    saved == 0 -> "Could not summarize those chapters. The pages may be scanned images."
-                    failed == 0 -> "Saved $saved chapter summaries from this book."
-                    else -> "Saved $saved chapter summaries. $failed chapters had no readable text."
-                }
-                publishSummaries(book.id, message)
+                publishSummaries(book.id, message, extracted.toc)
             } finally {
                 summaryActive.set(false)
             }
@@ -588,23 +483,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun generateChapterSummary(book: Book, item: BookTocItem): Boolean {
-        val chapter = repository.extractChapterText(book, item) ?: return false
-        val summary = BookSummarizer.summarize(chapter.text, BookSummarizer.Profile.CHAPTER) ?: return false
-        repository.saveTextSummary(
-            BookTextSummary(
-                bookId = book.id,
-                kind = TextSummaryKind.CHAPTER,
-                chapterKey = item.summaryKey(),
-                chapterTitle = item.title,
-                pageNumber = item.pageNumber,
-                sourceRef = chapter.sourceRef,
-                text = summary,
-                origin = TextSummaryOrigin.BOOK,
-            ),
-        )
-        return true
-    }
+    private fun tocKey(book: Book): String = "${book.id}:${book.sha256}"
 
     private fun showSummaryProgress(bookId: Long, progress: String) {
         _uiState.update { state ->
@@ -612,12 +491,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun publishSummaries(bookId: Long, message: String) {
+    private suspend fun publishSummaries(
+        bookId: Long,
+        message: String,
+        toc: List<BookTocItem>? = null,
+    ) {
         if (_uiState.value.selectedDossierBookId != bookId) return
         val summaries = withContext(Dispatchers.IO) { repository.textSummaries(bookId) }
         _uiState.update {
             it.copy(
                 dossierSummaries = summaries,
+                dossierToc = toc?.takeIf { items -> items.isNotEmpty() } ?: it.dossierToc,
+                dossierTocLoading = false,
                 summaryProgress = null,
                 message = message,
             )

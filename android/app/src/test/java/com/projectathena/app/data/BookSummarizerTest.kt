@@ -43,6 +43,28 @@ class BookSummarizerTest {
     }
 
     @Test
+    fun chapterSummaryStopsBeforeTheNextBookmark() {
+        assertEquals(13, BookSummarizer.chapterPageEnd(10, listOf(14, 30), maxPages = 10))
+        assertEquals(13, BookSummarizer.chapterPageEnd(10, listOf(100), maxPages = 4))
+        assertEquals(11, BookSummarizer.chapterPageEnd(10, listOf(10, 12), maxPages = 4))
+        assertEquals(13, BookSummarizer.chapterPageEnd(10, emptyList(), maxPages = 4))
+    }
+
+    @Test
+    fun chapterPickSkipsFrontMatterAndPrefersRealChapters() {
+        val items = listOf(
+            BookTocItem("Cover", level = 0, pageNumber = 1),
+            BookTocItem("Contents", level = 0, pageNumber = 3),
+            BookTocItem("Chapter 1", level = 0, pageNumber = 9),
+            BookTocItem("Section 1.1", level = 1, pageNumber = 10),
+            BookTocItem("Chapter 2", level = 0, pageNumber = 20),
+            BookTocItem("Chapter 3", level = 0, pageNumber = 30),
+        )
+        val picked = BookSummarizer.chaptersToSummarize(items, limit = 8)
+        assertEquals(listOf("Chapter 1", "Chapter 2", "Chapter 3"), picked.map { it.title })
+    }
+
+    @Test
     fun preferredOpeningSkipsFrontMatter() {
         val items = listOf(
             BookTocItem("Cover", level = 0, pageNumber = 1),

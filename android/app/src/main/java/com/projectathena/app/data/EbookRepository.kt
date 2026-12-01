@@ -135,12 +135,21 @@ class EbookRepository(private val context: Context) {
         }
     }
 
-    fun extractChapterText(book: Book, tocItem: BookTocItem): ChapterText? {
+    fun extractChapterText(book: Book, tocItem: BookTocItem, toc: List<BookTocItem> = emptyList()): ChapterText? {
         val uri = Uri.parse(book.uri)
         return when (book.mimeType) {
-            PDF_MIME -> extractPdfChapterText(uri, tocItem)
+            PDF_MIME -> extractPdfChapterText(uri, tocItem, toc)
             EPUB_MIME -> extractEpubChapterText(uri, tocItem)
             else -> null
+        }
+    }
+
+    fun extractSummarySources(book: Book, knownToc: List<BookTocItem>): SummarySources {
+        val uri = Uri.parse(book.uri)
+        return when (book.mimeType) {
+            PDF_MIME -> extractPdfSummary(uri, knownToc)
+            EPUB_MIME -> extractEpubSummary(uri, knownToc)
+            else -> SummarySources(toc = knownToc)
         }
     }
 
@@ -149,16 +158,6 @@ class EbookRepository(private val context: Context) {
     fun saveTextSummary(summary: BookTextSummary): Long = database.upsertTextSummary(summary)
 
     fun deleteTextSummary(summaryId: Long) = database.deleteTextSummary(summaryId)
-
-    fun extractOpeningText(book: Book, toc: List<BookTocItem>): ChapterText? {
-        val uri = Uri.parse(book.uri)
-        val opening = BookSummarizer.preferredOpeningItem(toc)
-        return when (book.mimeType) {
-            PDF_MIME -> extractPdfOpening(uri, opening)
-            EPUB_MIME -> extractEpubOpeningText(uri, opening)
-            else -> null
-        }
-    }
 
     fun exportBackup(targetUri: Uri, preferences: SharedPreferences): BackupOperationResult = runCatching {
         val books = database.books()
@@ -449,120 +448,175 @@ class EbookRepository(private val context: Context) {
 
     private fun extractPdfToc(uri: Uri): List<BookTocItem> = runCatching {
         resolver.openInputStream(uri)?.use { input ->
-            PDDocument.load(input).use { document ->
-                val outline = document.documentCatalog.documentOutline ?: return emptyList()
-                val items = mutableListOf<BookTocItem>()
-                fun traverse(node: PDOutlineNode, level: Int) {
-                    var current: PDOutlineItem? = node.firstChild
-                    while (current != null) {
-                        val title = current.title?.trim().orEmpty()
-                        val pageNumber = runCatching {
-                            val dest = current.destination
-                            val page = when {
-                                dest is com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination -> dest.page
-                                current.action is com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo -> {
-                                    val action = current.action as com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
-                                    (action.destination as? com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination)?.page
-                                }
-                                else -> null
-                            }
-                            if (page != null) document.pages.indexOf(page) + 1 else null
-                        }.getOrNull()
-
-                        if (title.isNotBlank()) {
-                            items += BookTocItem(
-                                title = title,
-                                level = level,
-                                pageNumber = pageNumber,
-                            )
-                        }
-                        if (current.hasChildren()) {
-                            traverse(current, level + 1)
-                        }
-                        current = current.nextSibling
-                    }
-                }
-                traverse(outline, 0)
-                items
-            }
+            PDDocument.load(input).use { document -> readPdfOutline(document) }
         } ?: emptyList()
     }.getOrDefault(emptyList())
 
-    private fun extractPdfChapterText(uri: Uri, tocItem: BookTocItem): ChapterText? =
-        extractPdfSpan(uri, tocItem.title, tocItem.pageNumber ?: 1, pageCount = 10)
-
-    private fun extractPdfOpening(uri: Uri, opening: BookTocItem?): ChapterText? {
-        if (opening == null) return extractPdfSpan(uri, "Opening", startPage = 1, pageCount = 8)
-        val fromContents = extractPdfSpan(uri, opening.title, opening.pageNumber ?: 1, pageCount = 6)
-        if (fromContents != null && BookSummarizer.isReadableBookText(fromContents.text)) return fromContents
-        if ((opening.pageNumber ?: 1) != 1) {
-            return extractPdfSpan(uri, "Opening", startPage = 1, pageCount = 8)
-        }
-        return fromContents
-    }
-
-    private fun extractPdfSpan(uri: Uri, title: String, startPage: Int, pageCount: Int): ChapterText? = runCatching {
+    private fun extractPdfSummary(uri: Uri, knownToc: List<BookTocItem>): SummarySources = runCatching {
         resolver.openInputStream(uri)?.use { input ->
             PDDocument.load(input).use { document ->
-                val totalPages = document.numberOfPages
-                if (totalPages == 0) return null
-                val start = startPage.coerceIn(1, totalPages)
-                val endPage = (start + pageCount - 1).coerceAtMost(totalPages)
-                val stripper = PDFTextStripper().apply {
-                    this.startPage = start
-                    this.endPage = endPage
+                val toc = knownToc.ifEmpty { readPdfOutline(document) }
+                val overview = pdfOverview(document, toc)
+                val chapters = BookSummarizer.chaptersToSummarize(toc).map { item ->
+                    val index = toc.indexOf(item)
+                    val following = toc.drop(index + 1).mapNotNull { it.pageNumber }
+                    val start = item.pageNumber ?: 1
+                    // shortcut: 4 pages, so a point that starts later in a long chapter is missed
+                    val end = BookSummarizer.chapterPageEnd(start, following, maxPages = 4)
+                    item to pdfSpan(document, item.title, start, end)
                 }
-                val text = stripper.getText(document).trim()
-                val pageRef = if (start == endPage) "Page $start" else "Pages $start–$endPage of $totalPages"
-                ChapterText(
-                    title = title,
-                    text = text.ifBlank { "No extractable text found on $pageRef (the page might be a scanned image)." },
-                    sourceRef = pageRef,
-                )
+                SummarySources(toc, overview, chapters)
+            }
+        } ?: SummarySources(toc = knownToc)
+    }.getOrElse { SummarySources(toc = knownToc) }
+
+    private fun readPdfOutline(document: PDDocument): List<BookTocItem> {
+        val outline = document.documentCatalog.documentOutline ?: return emptyList()
+        val items = mutableListOf<BookTocItem>()
+        fun traverse(node: PDOutlineNode, level: Int) {
+            var current: PDOutlineItem? = node.firstChild
+            while (current != null) {
+                val title = current.title?.trim().orEmpty()
+                val pageNumber = runCatching {
+                    val dest = current.destination
+                    val page = when {
+                        dest is com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination -> dest.page
+                        current.action is com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo -> {
+                            val action = current.action as com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
+                            (action.destination as? com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination)?.page
+                        }
+                        else -> null
+                    }
+                    if (page != null) document.pages.indexOf(page) + 1 else null
+                }.getOrNull()?.takeIf { it > 0 }
+
+                if (title.isNotBlank()) {
+                    items += BookTocItem(title = title, level = level, pageNumber = pageNumber)
+                }
+                if (current.hasChildren()) traverse(current, level + 1)
+                current = current.nextSibling
+            }
+        }
+        traverse(outline, 0)
+        return items
+    }
+
+    private fun extractPdfChapterText(uri: Uri, tocItem: BookTocItem, toc: List<BookTocItem>): ChapterText? = runCatching {
+        resolver.openInputStream(uri)?.use { input ->
+            PDDocument.load(input).use { document ->
+                val index = toc.indexOf(tocItem)
+                val following = if (index >= 0) toc.drop(index + 1).mapNotNull { it.pageNumber } else emptyList()
+                val start = tocItem.pageNumber ?: 1
+                val end = BookSummarizer.chapterPageEnd(start, following, maxPages = 8)
+                pdfSpan(document, tocItem.title, start, end)
             }
         }
     }.getOrNull()
 
-    private fun extractEpubOpeningText(uri: Uri, opening: BookTocItem?): ChapterText? {
-        if (opening != null) {
-            val chapter = extractEpubChapterText(uri, opening)
-            if (chapter != null && BookSummarizer.isReadableBookText(chapter.text)) return chapter
-        }
-        return extractEpubOpening(uri)
+    private fun pdfOverview(document: PDDocument, toc: List<BookTocItem>): ChapterText? {
+        if (document.numberOfPages == 0) return null
+        val opening = BookSummarizer.preferredOpeningItem(toc)
+        if (opening == null) return pdfSpan(document, "Opening", 1, 6)
+        val start = opening.pageNumber ?: 1
+        val index = toc.indexOf(opening)
+        val following = if (index >= 0) toc.drop(index + 1).mapNotNull { it.pageNumber } else emptyList()
+        val end = BookSummarizer.chapterPageEnd(start, following, maxPages = 6)
+        val fromContents = pdfSpan(document, opening.title, start, end)
+        if (BookSummarizer.isReadableBookText(fromContents.text) || start == 1) return fromContents
+        val fallback = pdfSpan(document, "Opening", 1, 6)
+        return if (BookSummarizer.isReadableBookText(fallback.text)) fallback else fromContents
     }
 
-    private fun extractEpubOpening(uri: Uri): ChapterText? = runCatching {
+    private fun pdfSpan(document: PDDocument, title: String, startPage: Int, endPage: Int): ChapterText {
+        val totalPages = document.numberOfPages
+        val start = startPage.coerceIn(1, totalPages.coerceAtLeast(1))
+        val end = endPage.coerceIn(start, totalPages.coerceAtLeast(start))
+        val text = if (totalPages == 0) {
+            ""
+        } else {
+            PDFTextStripper().apply {
+                this.startPage = start
+                this.endPage = end
+            }.getText(document).trim()
+        }
+        val pageRef = if (start == end) "Page $start" else "Pages $start–$end of $totalPages"
+        return ChapterText(
+            title = title,
+            text = text.ifBlank { "No extractable text found on $pageRef (the page might be a scanned image)." },
+            sourceRef = pageRef,
+        )
+    }
+
+    private fun extractEpubSummary(uri: Uri, knownToc: List<BookTocItem>): SummarySources = runCatching {
+        val toc = knownToc.ifEmpty { extractEpubToc(uri) }
+        val selected = BookSummarizer.chaptersToSummarize(toc)
+        val openingItem = BookSummarizer.preferredOpeningItem(toc)
+        val wanted = buildList {
+            openingItem?.resourceHref?.substringBefore('#')?.let { add(it) }
+            selected.forEach { item -> item.resourceHref?.substringBefore('#')?.let { add(it) } }
+        }.distinct()
+        val texts = HashMap<String, ChapterText>()
+        var fallback: ChapterText? = null
         resolver.openInputStream(uri)?.use { input ->
             ZipInputStream(input).use { zip ->
                 var checked = 0
-                var found: ChapterText? = null
-                while (checked < 20 && found == null) {
+                while (texts.size < wanted.size || (fallback == null && checked < 12)) {
                     val entry = zip.nextEntry ?: break
+                    if (entry.isDirectory) continue
                     val name = entry.name
-                    val lower = name.lowercase()
-                    val isHtml = lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")
-                    val skip = entry.isDirectory || !isHtml ||
-                        lower.contains("nav") || lower.contains("toc") || lower.contains("cover")
-                    if (skip) continue
-                    checked++
-                    val raw = try {
-                        readLimited(zip, 1024 * 1024)
-                    } catch (_: IllegalArgumentException) {
-                        break
-                    }
-                    val text = stripHtmlToText(raw.toString(Charsets.UTF_8))
-                    if (BookSummarizer.isReadableBookText(text)) {
-                        found = ChapterText(
-                            title = "Opening",
-                            text = text,
+                    val match = wanted.firstOrNull { hrefMatches(name, it) }
+                    if (match != null && match !in texts) {
+                        val raw = try {
+                            readLimited(zip, 1024 * 1024)
+                        } catch (_: IllegalArgumentException) {
+                            break
+                        }
+                        texts[match] = ChapterText(
+                            title = "",
+                            text = stripHtmlToText(raw.toString(Charsets.UTF_8)),
                             sourceRef = name.substringAfterLast('/'),
                         )
+                        continue
+                    }
+                    if (fallback == null && checked < 12 && isContentHtml(name)) {
+                        checked++
+                        val raw = try {
+                            readLimited(zip, 512 * 1024)
+                        } catch (_: IllegalArgumentException) {
+                            break
+                        }
+                        val text = stripHtmlToText(raw.toString(Charsets.UTF_8))
+                        if (BookSummarizer.isReadableBookText(text)) {
+                            fallback = ChapterText("Opening", text, name.substringAfterLast('/'))
+                        }
                     }
                 }
-                found
             }
         }
-    }.getOrNull()
+        val openingText = openingItem?.let { item ->
+            item.resourceHref?.substringBefore('#')?.let { href -> texts[href] }
+                ?.copy(title = item.title)
+                ?.takeIf { BookSummarizer.isReadableBookText(it.text) }
+        } ?: fallback
+        val chapters = selected.mapNotNull { item ->
+            val href = item.resourceHref?.substringBefore('#') ?: return@mapNotNull null
+            val found = texts[href] ?: return@mapNotNull null
+            item to found.copy(title = item.title)
+        }
+        SummarySources(toc, openingText, chapters)
+    }.getOrElse { SummarySources(toc = knownToc) }
+
+    private fun hrefMatches(entryName: String, href: String): Boolean {
+        val entry = entryName.substringBefore('#').trimStart('/')
+        val target = href.substringBefore('#').trimStart('/')
+        return entry.equals(target, ignoreCase = true) || entry.endsWith("/$target", ignoreCase = true)
+    }
+
+    private fun isContentHtml(name: String): Boolean {
+        val lower = name.lowercase()
+        val isHtml = lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")
+        return isHtml && !lower.contains("nav") && !lower.contains("toc") && !lower.contains("cover")
+    }
 
     private fun extractEpubToc(uri: Uri): List<BookTocItem> = runCatching {
         resolver.openInputStream(uri)?.use { input ->

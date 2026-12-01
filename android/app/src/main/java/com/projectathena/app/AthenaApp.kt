@@ -1198,7 +1198,7 @@ private fun installedAppVersion(): String {
             @Suppress("DEPRECATION")
             context.packageManager.getPackageInfo(context.packageName, 0)
         }
-        val name = packageInfo.versionName?.takeIf { it.isNotBlank() } ?: "0.14.0"
+        val name = packageInfo.versionName?.takeIf { it.isNotBlank() } ?: "0.15.0"
         "Version $name"
     }
 }

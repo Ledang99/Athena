@@ -34,11 +34,27 @@ object BookSummarizer {
         return true
     }
 
+    fun isFrontMatter(title: String): Boolean = frontMatterTitle.matches(title.trim())
+
     fun preferredOpeningItem(items: List<BookTocItem>): BookTocItem? {
         if (items.isEmpty()) return null
         return items.firstOrNull { item ->
-            item.level <= 1 && !frontMatterTitle.matches(item.title.trim())
+            item.level <= 1 && !isFrontMatter(item.title)
         } ?: items.first()
+    }
+
+    fun chaptersToSummarize(items: List<BookTocItem>, limit: Int = 8): List<BookTocItem> {
+        val content = items.filter { !isFrontMatter(it.title) }
+        val topLevel = content.filter { it.level == 0 }
+        val chosen = if (topLevel.size >= 3) topLevel else content
+        return chosen.take(limit)
+    }
+
+    /** Last page to read, inclusive. Stops before the next bookmark. */
+    fun chapterPageEnd(startPage: Int, followingPages: List<Int>, maxPages: Int = 4): Int {
+        val next = followingPages.firstOrNull { it > startPage }
+        val untilNext = if (next != null) next - 1 else startPage + maxPages - 1
+        return untilNext.coerceAtMost(startPage + maxPages - 1).coerceAtLeast(startPage)
     }
 
     fun summarize(text: String, profile: Profile): String? {

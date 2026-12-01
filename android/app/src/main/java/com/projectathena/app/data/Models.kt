@@ -44,6 +44,12 @@ data class ChapterText(
     val sourceRef: String? = null,
 )
 
+data class SummarySources(
+    val toc: List<BookTocItem> = emptyList(),
+    val overview: ChapterText? = null,
+    val chapters: List<Pair<BookTocItem, ChapterText>> = emptyList(),
+)
+
 enum class TextSummaryKind(val storage: String) {
     OVERVIEW("overview"),
     CHAPTER("chapter"),
@@ -259,7 +265,7 @@ data class TextSummaryBackupRecord(
 data class AthenaBackupPayload(
     val version: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),
-    val appVersion: String = "0.14.0",
+    val appVersion: String = "0.15.0",
     val categories: List<BookCategory> = emptyList(),
     val libraryFolders: List<String> = emptyList(),
     val preferredViewerPackage: String? = null,
@@ -470,7 +476,7 @@ fun parseBackupPayload(jsonStr: String): AthenaBackupPayload {
     return AthenaBackupPayload(
         version = root.optInt("version", 1),
         createdAt = root.optLong("createdAt", System.currentTimeMillis()),
-        appVersion = root.optString("appVersion", "0.14.0"),
+        appVersion = root.optString("appVersion", "0.15.0"),
         categories = catsList,
         libraryFolders = foldersList,
         preferredViewerPackage = if (root.isNull("preferredViewerPackage")) null else root.optString("preferredViewerPackage"),
